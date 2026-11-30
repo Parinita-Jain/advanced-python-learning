@@ -1,0 +1,480 @@
+"""
+Mocking an LLM API call
+Imagine your RAG application sends a question to an LLM and receives an answer. 
+During testing, we don't want to make an actual LLM API call every time.
+
+We'll simulate the OpenAI client response.
+Step 1. Create a file
+04_python_engineering/27_mock_llm.py
+Step 2. Add this code
+
+"""
+
+
+from unittest.mock import Mock
+from types import SimpleNamespace
+
+
+# Function used by our application
+def ask_llm(client, question):
+
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {"role": "user", "content": question}
+        ]
+    )
+
+    return response.choices[0].message.content
+
+
+# Create a mock LLM client
+mock_client = Mock()
+
+
+# Simulate the structure of an OpenAI response
+mock_response = SimpleNamespace(
+    choices=[
+        SimpleNamespace(
+            message=SimpleNamespace(
+                content="RAG combines information retrieval with LLM generation."
+            )
+        )
+    ]
+)
+
+# Configure the mock client
+mock_client.chat.completions.create.return_value = mock_response
+
+
+# Call our actual application function
+question = "What is RAG?"
+
+answer = ask_llm(mock_client, question)
+
+print("Question:", question)
+print("LLM Answer:", answer)
+
+
+# Verify the mock API call
+mock_client.chat.completions.create.assert_called_once()
+
+print("LLM API call verified successfully!")
+
+"""
+This Python script demonstrates how to test a function that calls an AI API (like OpenAI) 
+without actually making a real, paid network request. It uses "mocking" to fake the API's behavior so you can verify your code works quickly, offline, and for free.
+Here is a step-by-step breakdown of what each section does:
+
+1. Imports
+
+python
+from unittest.mock import Mock
+from types import SimpleNamespace
+Use code with caution.
+• Mock: A built-in Python testing tool used to create "fake" objects that mimic real ones.
+• SimpleNamespace: A quick way to create a lightweight object where you 
+can access attributes using dot notation (like obj.name), 
+mimicking how OpenAI's official library structures its responses.
+
+2. The Application Function
+def ask_llm(client, question):
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {"role": "user", "content": question}
+        ]
+    )
+    return response.choices[0].message.content
+
+• This is the real function your app would use in production.
+• It takes an API client and a question, sends it to the LLM, and digs into the nested response (choices[0].message.content) to extract and return the text answer.
+
+3. Creating the Fake Client & Response
+
+mock_client = Mock()
+
+mock_response = SimpleNamespace(
+    choices=[
+        SimpleNamespace(
+            message=SimpleNamespace(
+                content="RAG combines information retrieval with LLM generation."
+            )
+        )
+    ]
+)
+
+mock_client.chat.completions.create.return_value = mock_response
+
+• mock_client = Mock(): Creates a dummy client. A Mock object magically accepts any method chain you throw at it (like .chat.completions.create) without throwing an error.
+• mock_response: Builds a fake response object that matches the exact nested structure (response.choices[0].message.content) that ask_llm() expects to receive from OpenAI.
+• return_value: Tells the fake client: "Whenever someone calls .chat.completions.create(), don't go to the internet—just immediately return our fake mock_response."
+
+4. Running and Verifying the Test
+
+question = "What is RAG?"
+answer = ask_llm(mock_client, question)
+
+print("Question:", question)
+print("LLM Answer:", answer)
+
+mock_client.chat.completions.create.assert_called_once()
+print("LLM API call verified successfully!")
+
+• Execution: You pass mock_client into ask_llm() instead of a real OpenAI client. Your function runs normally, extracts the hardcoded string from mock_response, and prints it.
+• assert_called_once(): This is a built-in verification check. It confirms that your ask_llm function actually triggered the API call exactly one time. If it wasn't called (or was called twice by mistake), Python would raise an AssertionError and fail the test.
+
+Why Developers Do This
+
+• Zero Cost: You don't spend API credits every time you run your test suite.
+• Speed: Tests run in milliseconds instead of waiting seconds for an LLM to generate text.
+• Predictability: LLMs give different answers every time; a mock guarantees a consistent answer so your automated tests don't randomly fail.
+
+You can master this by understanding two simple things: how OpenAI shapes its data, and how Python's Mock objects mimic that shape.
+Here are the direct answers to each of your questions.
+
+1. Why response.choices[0].message.content? Can I use another index?
+
+When OpenAI responds to a request, it doesn't just send back plain text—it sends a structured container (similar to a nested JSON object).
+• choices is a Python list of possible answers generated by the AI.
+• [0] grabs the first (and usually only) answer in that list, because Python starts counting at 0.
+• Can you use [1] or [2]? Yes, only if you specifically ask the API for multiple variations by passing n=3 in your request (client.chat.completions.create(..., n=3)). By default, n=1, so choices only has one item at index [0]. Trying to access choices[1] without n=2 or higher will crash your code with an IndexError.
+
+
+2. Why SimpleNamespace nested inside SimpleNamespace?
+
+In Python, if you use a standard dictionary ({"message": {"content": "Hi"}}), you have to access data using brackets: response["choices"][0]["message"]["content"].
+However, OpenAI's official Python library returns custom objects that use dot notation (response.choices[0].message.content).
+SimpleNamespace is just a quick shortcut to turn dictionary-like data into an object that supports dot notation:
+1. Outer SimpleNamespace: Creates the response object so .choices works.
+2. Middle SimpleNamespace: Creates the item inside the choices list so .message works.
+3. Inner SimpleNamespace: Creates the message object so .content works.
+
+
+fter create	What it does	Example
+.return_value	Sets the fake output when the function is called.	...create.return_value = mock_response
+.side_effect	Forces the function to crash (great for testing error handling) OR return different values on repeated calls.	...create.side_effect = TimeoutError("API down")
+.assert_called_once()	Checks that the function was triggered exactly once.	...create.assert_called_once()
+.assert_called_with(...)	Checks that your code passed the exact right model/prompt.	...create.assert_called_with(model="gpt-4o-mini", ...)
+.call_count	Tells you how many times the function was called (returns a number).	print(mock_client.chat.completions.create.call_count)
+
+
+4. How should you learn to write this yourself?
+
+You don't need to memorize complex mock structures from scratch. Follow this 3-step workflow whenever you write tests for any API:
+1. Inspect the real output first: Run a real API call once and print type(response) or print(response). Look at the exact path your code uses to extract data (e.g., a.b[0].c).
+2. Build the fake object backward: Start from the deepest value you need (content = "hello"), wrap it in SimpleNamespace(content="hello"), and work your way outward until you match the path from step 1.
+3. Practice with pytest: Read the official Python docs for unittest.mock (specifically Mock and patch) and practice mocking simple functions—like a function that fetches weather data or reads a file—before mocking complex AI libraries.
+
+"""
+
+"""
+
+Think of mock_client.chat.completions.create as a chain of "dummy folders" that mirrors the exact path your real function takes to reach the AI.
+To see how the flow works, trace the chain step-by-step from your real code to the mock code.
+
+1. Where .chat.completions.create Comes From
+
+Look inside your ask_llm function:
+python
+def ask_llm(client, question):
+    response = client.chat.completions.create(...)
+Use code with caution.
+In the real OpenAI library, the client is organized like nested toolboxes:
+1. client: The main OpenAI connection.
+2. .chat: The section for chat-based AI (as opposed to .images or .audio).
+3. .completions: The sub-section for generating text completions.
+4. .create(): The actual button (function) that sends your prompt over the internet and gets an answer.
+Because your ask_llm function calls client.chat.completions.create(), your fake mock_client must have that exact same path, otherwise your function will crash when trying to find it.
+
+2. How Mock() Magically Builds That Path
+
+Normally in Python, if you create an empty object and try to access .chat, it crashes with an AttributeError.
+However, Mock() is a special "shapeshifting" object. Whenever you ask a Mock for an attribute it doesn't have yet, it instantly creates a brand-new Mock with that name on the fly:
+1. mock_client = Mock() → Creates Mock #1 (the fake client).
+2. .chat → Mock #1 says "I don't have .chat, let me create Mock #2 for it."
+3. .completions → Mock #2 says "Let me create Mock #3 for .completions."
+4. .create → Mock #3 says "Let me create Mock #4 for .create."
+By writing mock_client.chat.completions.create.return_value = mock_response, you are reaching all the way to the end of that chain (Mock #4) and taping a sticky note to it that says: "When someone runs you, hand them mock_response."
+
+3. The Step-by-Step Flow When You Run the Code
+
+Here is what happens in slow motion when you execute answer = ask_llm(mock_client, "What is RAG?"):
+
+[1] You pass `mock_client` into `ask_llm()` in place of the real OpenAI client.
+       │
+       ▼
+[2] `ask_llm()` runs: `client.chat.completions.create(...)`
+    (It thinks it's talking to OpenAI, unaware it's actually talking to `mock_client`.)
+       │
+       ▼
+[3] `mock_client` follows the path `.chat` -> `.completions` -> `.create()`.
+       │
+       ▼
+[4] `.create()` sees the `.return_value` sticky note you set up earlier.
+    Instead of going to the internet, it immediately returns `mock_response`.
+       │
+       ▼
+[5] `ask_llm()` receives `mock_response`, extracts `.choices[0].message.content`, 
+    and returns the fake string: "RAG combines information retrieval..."
+
+"""
+
+r"""
+Step 3. Run it
+python .\04_python_engineering\27_mock_llm.py
+
+
+Expected output:
+Question: What is RAG?
+LLM Answer: RAG combines information retrieval with LLM generation.
+LLM API call verified successfully!
+
+
+What did we achieve?
+Notice that ask_llm() is our actual application function. We didn't replace it.
+
+We replaced only the external LLM client's response.
+
+This lets us test:
+- Whether the correct model is selected.
+- Whether the correct prompt is sent.
+- Whether the response is extracted correctly.
+- How our application handles different LLM responses and failures.
+Important: We haven't contacted OpenAI here. We've simulated the OpenAI client interface, so no API key or API cost is involved.
+Knowledge check
+Suppose we change the mock response to:
+content="I don't know."
+
+
+
+Will ask_llm() return "I don't know." without making an actual API call?
+
+A. Yes
+B. No
+"""
+
+"""
+What did we achieve?
+Notice that ask_llm() is our actual application function. We didn't replace it.
+
+We replaced only the external LLM client's response.
+
+This lets us test:
+- Whether the correct model is selected.
+- Whether the correct prompt is sent.
+- Whether the response is extracted correctly.
+- How our application handles different LLM responses and failures.
+Important: We haven't contacted OpenAI here. We've simulated the OpenAI client interface, so no API key or API cost is involved.
+Knowledge check
+Suppose we change the mock response to:
+content="I don't know."
+
+
+
+Will ask_llm() return "I don't know." without making an actual API call?
+
+A. Yes
+B. No
+"""
+
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+
+# --- Application Code ---
+def ask_llm(client, question: str) -> str:
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": question}],
+    )
+    return response.choices[0].message.content
+
+
+# --- Helper to build fake OpenAI responses ---
+def make_fake_response(text: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=text))]
+    )
+
+
+# --- Test Case ---
+def test_ask_llm_returns_expected_answer():
+    # 1. Arrange: Set up the fake client and expected output
+    expected_answer = "RAG combines information retrieval with LLM generation."
+    mock_client = Mock()
+    mock_client.chat.completions.create.return_value = make_fake_response(expected_answer)
+
+    # 2. Act: Run the actual function
+    answer = ask_llm(mock_client, "What is RAG?")
+
+    # 3. Assert: Automatically verify both the output and the API call
+    assert answer == expected_answer
+    mock_client.chat.completions.create.assert_called_once_with(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": "What is RAG?"}],
+    )
+
+if __name__ == "__main__":
+    test_ask_llm_returns_expected_answer()
+    print("Test passed!")
+r"""
+
+run:
+python .\04_python_engineering\27_mock_llm.py
+
+Here is how I would write that exact test—cleaner, shorter, and structured using pytest, which is the industry standard for Python testing:
+python
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+
+# --- Application Code ---
+def ask_llm(client, question: str) -> str:
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": question}],
+    )
+    return response.choices[0].message.content
+
+
+# --- Helper to build fake OpenAI responses ---
+def make_fake_response(text: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=text))]
+    )
+
+
+# --- Test Case ---
+def test_ask_llm_returns_expected_answer():
+    # 1. Arrange: Set up the fake client and expected output
+    expected_answer = "RAG combines information retrieval with LLM generation."
+    mock_client = Mock()
+    mock_client.chat.completions.create.return_value = make_fake_response(expected_answer)
+
+    # 2. Act: Run the actual function
+    answer = ask_llm(mock_client, "What is RAG?")
+
+    # 3. Assert: Automatically verify both the output and the API call
+    assert answer == expected_answer
+    mock_client.chat.completions.create.assert_called_once_with(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": "What is RAG?"}],
+    )
+Use code with caution.
+
+This is actually a **better testing style** than our earlier example. I would recommend using this version going forward.
+
+You've made three good improvements.
+
+### **1. Separated application code and test code**
+
+```
+def ask_llm(client, question: str) -> str:
+```
+
+This is your actual application function. It doesn't know whether it is receiving a real OpenAI client or a mock client.
+
+That makes it reusable and easy to test.
+
+### **2. Created a reusable response helper**
+
+```
+def make_fake_response(text: str) -> SimpleNamespace:
+```
+
+Instead of repeatedly constructing fake responses, you can call:
+
+```
+make_fake_response("Some LLM response")
+```
+
+This is useful when testing multiple LLM scenarios.
+
+### **3. Used Arrange–Act–Assert (AAA)**
+
+Your test follows a standard testing pattern:
+
+| Phase   | Your code                                | Purpose            |
+| ------- | ---------------------------------------- | ------------------ |
+| Arrange | Create mock client and expected response | Prepare test       |
+| Act     | `ask_llm(...)`                           | Execute function   |
+| Assert  | Check answer and API call                | Verify correctness |
+
+I particularly like this assertion:
+
+```
+mock_client.chat.completions.create.assert_called_once_with(    model="gpt-4o-mini",    messages=[{"role": "user", "content": "What is RAG?"}],)
+```
+
+It verifies both the arguments and that the method was called exactly once.
+
+### **One small improvement**
+
+Add this at the bottom:
+
+```
+if __name__ == "__main__":    test_ask_llm_returns_expected_answer()    print("Test passed!")
+```
+
+Then you can run it directly:
+
+```
+python .\04_python_engineering\27_mock_llm.py
+```
+
+Alternatively, if you rename the file to `test_27_mock_llm.py`, pytest will discover it:
+
+```
+python -m pytest -v .\04_python_engineering\test_27_mock_llm.py
+```
+
+**My recommendation:** Keep your Arrange–Act–Assert version. 
+This is closer to how we'll structure tests for actual LLM and RAG applications.
+
+One important distinction: `SimpleNamespace` creates a lightweight object with attributes; 
+it does not simulate the entire OpenAI SDK. For this function, however, 
+it provides exactly the response structure we need.
+
+Why I wrote it this way:
+
+• Extracted a helper (make_fake_response): Hides the ugly nested SimpleNamespace boilerplate so your actual test reads like plain English. If you write 10 tests later, you just call make_fake_response("any text") instead of copy-pasting the nested brackets every time.
+• Used the Arrange-Act-Assert (AAA) pattern: Separates setup, execution, and verification into three clear blocks, making tests much easier to read and debug.
+• Replaced print() with assert: Automated tests shouldn't require a human to read terminal output. assert answer == expected_answer automatically fails loudly if your function breaks.
+• Upgraded to assert_called_once_with(...): Instead of just checking that the API was called, this also guarantees your function passed the exact right model and formatted the messages list properly.
+Would you like to see:
+• How to run this test using pytest in your terminal
+• How to add a second test to verify what happens when the API throws an error
+
+"""
+"""
+Project 27 — Completed
+You've covered:
+1. Mock() and return_value
+2. side_effect with functions, lists and exceptions
+3. patch() to replace external dependencies
+4. Mock call verification (assert_called, assert_any_call, call_count)
+5. Simulating connection errors, HTTP 500 and timeouts
+6. Real API integration testing using pytest
+7. Mocking LLM API calls
+Remaining Python Engineering topics
+Project	Topic
+28	Advanced OOP — inheritance, abstraction, composition, protocols
+29	Python packaging and modules
+30	Profiling and optimization
+31	Design patterns
+
+Next, we'll start Project 28 — 
+Advanced OOP, focusing on concepts you'll encounter when building LangChain and 
+LangGraph applications.
+"""
+
+"""
+Stage 6 — Project 28: Advanced OOP
+We'll now cover four concepts that are particularly useful when working with LangChain, LangGraph and larger Python applications.
+1. Inheritance
+2. Abstract classes
+3. Composition
+4. Protocols
+We'll take them one at a time.
+"""

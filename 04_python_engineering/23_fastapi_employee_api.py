@@ -20,14 +20,21 @@ Inside your existing folder:
 
 1. REST API (The "What")
 
-REST (Representational State Transfer) is a set of standard rules and conventions for how systems communicate over the internet using HTTP. It dictates what your endpoints should look like and how they should behave:
-• Resources: Treating data like employees as resources accessible via URLs (e.g., /employees or /employees/101).
-• HTTP Methods: Mapping standard actions to specific HTTP verbs—POST to add, GET to retrieve, PUT/PATCH to update, and DELETE to remove.
+REST (Representational State Transfer) is a set of standard rules and conventions 
+for how systems communicate over the internet using HTTP. 
+It dictates what your endpoints should look like and how they should behave:
+• Resources: Treating data like employees as resources accessible via URLs 
+(e.g., /employees or /employees/101).
+• HTTP Methods: Mapping standard actions to specific HTTP verbs—POST to add, 
+GET to retrieve, PUT/PATCH to update, and DELETE to remove.
 • Data Format: Exchanging data using standard formats like JSON.
 
 2. FastAPI (The "How")
 
-FastAPI is the actual Python library you install and write code with to implement those REST rules. Without a framework like FastAPI, you would have to manually parse raw HTTP requests, validate JSON data from scratch, and write routing logic yourself. FastAPI does this heavy lifting for you.
+FastAPI is the actual Python library you install and write code 
+with to implement those REST rules. Without a framework like FastAPI, 
+you would have to manually parse raw HTTP requests, validate JSON data from scratch, 
+and write routing logic yourself. FastAPI does this heavy lifting for you.
 
 How They Work Together in Your Project
 
@@ -37,18 +44,31 @@ Retrieve all employees via GET	@app.get("/employees")
 Add a new employee via POST	@app.post("/employees")
 Validate incoming JSON payload	def create_employee(emp: EmployeeSchema): (using Pydantic)
 
-Uvicorn is the web server that actually runs your FastAPI application and connects it to the network.
-FastAPI is just a Python framework—it knows how to route URLs, validate data, and run your business logic, but it does not know how to listen to network ports or speak raw HTTP over the internet on its own. Uvicorn acts as the bridge between the outside world and your Python code.
+Uvicorn is the web server that actually runs your FastAPI application 
+and connects it to the network.
+FastAPI is just a Python framework—it knows how to route URLs, 
+validate data, and run your business logic, but it does not know
+ how to listen to network ports or speak raw HTTP over the internet on its own. 
+ Uvicorn acts as the bridge between the outside world and your Python code.
 
 How They Divide the Work
 
-• Uvicorn (The Receptionist / Server): It listens on a network port (like localhost:8000), accepts incoming raw HTTP connections from browsers or mobile apps, translates those network bytes into a format Python understands, and hands them off to FastAPI.
-• FastAPI (The Worker / Application): It receives that translated request from Uvicorn, matches the URL (e.g., /employees), validates the data using Pydantic, runs your function, and hands the result back to Uvicorn to send over the network.
+• Uvicorn (The Receptionist / Server): It listens on a network port 
+(like localhost:8000), accepts incoming raw HTTP connections from 
+browsers or mobile apps, translates those network bytes into a 
+format Python understands, and hands them off to FastAPI.
+• FastAPI (The Worker / Application): It receives that translated request from 
+Uvicorn, matches the URL (e.g., /employees), validates the data using Pydantic, 
+runs your function, and hands the result back to Uvicorn to send over the network.
 
 Why Uvicorn Specifically?
 
-Python web frameworks communicate with web servers using a standard interface. Older frameworks like Flask used WSGI (synchronous, handling one request at a time per worker). FastAPI is built on a modern standard called ASGI (Asynchronous Server Gateway Interface), which supports asynchronous code (async/await) to handle many concurrent connections efficiently.
-Uvicorn is a lightning-fast ASGI server built specifically to run modern asynchronous Python frameworks like FastAPI.
+Python web frameworks communicate with web servers using a standard interface. 
+Older frameworks like Flask used WSGI (synchronous, handling one request at a time per worker). 
+FastAPI is built on a modern standard called ASGI (Asynchronous Server Gateway Interface), 
+which supports asynchronous code (async/await) to handle many concurrent connections efficiently.
+Uvicorn is a lightning-fast ASGI server built specifically to run modern 
+asynchronous Python frameworks like FastAPI.
 
 Summary Analogy
 
@@ -561,7 +581,7 @@ from pydantic import BaseModel,Field
 app=FastAPI(title="Employee Management System")
 class EmployeeCreate(BaseModel):
     name:str=Field(min_length=1,max_length=20)
-    age:int=Field(le=100)
+    age:int=Field(ge=18,le=100)
     department:str
 
 class EmployeeUpdate(BaseModel):    
@@ -588,7 +608,7 @@ def employeeInput(employee:EmployeeCreate):
     new_employee=employee.model_dump()
     new_employee["id"]=len(emps)+1
     emps.append(new_employee)
-    return f"{new_employee} Added"
+    return new_employee
 @app.get("/All_employees")
 def all_employees():
     return emps
@@ -685,4 +705,29 @@ It provides three important benefits:
 - Validates the outgoing response.
 - Filters out fields not included in the response model.
 - Documents the expected response structure in Swagger.
+"""
+
+"""
+In your FastAPI code, PUT replaces the entire employee record, while PATCH updates only the specific fields you send.
+Both endpoints search your emps list for a matching employee_id (and raise a 404 error if not found), but they handle incoming data differently:
+
+1. PUT (/UpdateByPutEmployees/{employee_id}) — Full Replacement
+
+• Model used: EmployeeUpdate, where name, age, and department are all required fields.
+• What it does: It overwrites every single attribute of the existing employee with the new values provided in the request.
+• Rule: You must send the complete employee object in your request body, even if you only want to change one detail (like their age). Leaving out any field will trigger a 422 Unprocessable Entity validation error.
+
+2. PATCH (/UpdateByPatchEmployees/{employee_id}) — Partial Update
+
+• Model used: EmployeePatch, where every field defaults to None (optional).
+• What it does: It uses updated_data.model_dump(exclude_unset=True) to extract only the fields you actually included in your JSON request, ignoring the ones you left out. Then, employee.update(update_fields) modifies just those keys in the existing dictionary.
+• Rule: You can send just one field (e.g., {"department": "HR"}), and the employee's name and age will remain untouched.
+
+Quick Comparison
+
+Feature	PUT	PATCH
+Action	Overwrites the whole record	Modifies specific fields
+Required Payload	All fields (name, age, department)	Only the fields you want to change
+Example Request	{"name": "Rohan", "age": 30, "department": "IT"}	{"age": 31}
+
 """

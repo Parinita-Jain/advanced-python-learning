@@ -5,6 +5,8 @@ description = "Mini projects for learning advanced Python and concurrency"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.165.0",
+    "httpx>=0.29.0",
     "pydantic>=2.14.4",
+    "pytest>=9.2.0",
     "uvicorn[standard]>=0.54.0",
 ]
