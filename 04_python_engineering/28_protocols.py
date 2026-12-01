@@ -95,6 +95,13 @@ Project	Topic
 30	Profiling and Optimization
 31	Design Patterns — Factory, Singleton, Strategy, Observer
 
+
+How They Work Together in Real Code
+
+1. Composition gives you the plug-and-play socket (self.llm = llm_client).
+2. Protocol defines the shape of the plug (class LLMClient(Protocol): ...) so your editor 
+warns you if you try to plug in an incompatible object.
+
 Next: Project 29 — Python Packaging and Modules.
 
 We'll keep it practical and relatively short so we can move on to LLM, RAG and Agentic AI.

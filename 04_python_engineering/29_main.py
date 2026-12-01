@@ -107,3 +107,25 @@ __import__()	Not recommended	Older, less readable approach
 importlib.util.spec_from_file_location()	Best for this exercise	Loads a Python file using its exact path
 
 """
+
+"""
+Project 29.1 completed
+Let's move to Project 29.2 — Packages and __init__.py.
+
+A package is a directory containing Python modules. 
+Traditionally, an __init__.py file marks that directory as a regular Python package.
+
+We'll create a small package and import its functions using normal Python imports. 
+This is how we'll organise larger RAG and Agentic AI projects.
+
+Create this structure:
+
+04_python_engineering/
+│
+├── my_package/
+│   ├── __init__.py
+│   ├── calculator.py
+│   └── greetings.py
+│
+└── main_29.py
+"""
