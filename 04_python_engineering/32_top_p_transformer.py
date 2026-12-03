@@ -189,57 +189,89 @@ Would you like me to:
 • Break down the difference between Encoder-only, Decoder-only (GPT), and Encoder-Decoder models
 
 Think of the Transformer diagram as a team of two expert translators working together to translate a sentence from English to Hindi.
-• The Encoder (Left Tower) is the Reader: Its only job is to read your input sentence and deeply understand its full meaning.
-• The Decoder (Right Tower) is the Writer: Its job is to write out the answer, one word (token) at a time.
+• The Encoder (Left Tower) is the Reader: Its only job is to read your input sentence 
+and deeply understand its full meaning.
+• The Decoder (Right Tower) is the Writer: Its job is to write out the answer, 
+one word (token) at a time.
 Here is how the data flows from bottom to top in plain English:
 
 Step 1: Turning Words into Numbers with Order (The Bottom)
 
-1. Input / Output Embedding: Remember tiktoken? First, words are turned into token numbers, and then into rich lists of numbers (vectors) that capture meaning (e.g., knowing "king" and "queen" are related).
-2. Positional Encoding: Because the Transformer reads all words at once instead of one-by-one, it stamps a seat number onto every word so it knows "Dog bites man" means something very different from "Man bites dog."
+1. Input / Output Embedding: Remember tiktoken? First, words are turned into token numbers, 
+and then into rich lists of numbers (vectors) that capture meaning 
+(e.g., knowing "king" and "queen" are related).
+2. Positional Encoding: Because the Transformer reads all words at once instead of 
+one-by-one, it stamps a seat number onto every word so it knows "Dog bites man" means 
+something very different from "Man bites dog."
 
 Step 2: The Left Tower — The Reader (Encoder)
 
-The Reader studies your input sentence in two repeating steps (Nx means it repeats this loop several times to understand deeper layers of meaning):
-1. Multi-Head Attention ("Tokens look at each other"): Every word looks around at all the other words in the sentence to figure out context. For example, in "The animal didn't cross the street because it was too tired," attention helps the AI realize "it" refers to the animal, not the street.
-2. Feed Forward ("Take a moment to think"): After gathering clues from neighboring words, each word pauses to digest and process what it just learned.
-3. Add & Norm (The Safety Net): Keeps the original memory intact and prevents the math from getting wildly out of balance as information travels up the tower.
+The Reader studies your input sentence in two repeating steps 
+(Nx means it repeats this loop several times to understand deeper layers of meaning):
+1. Multi-Head Attention ("Tokens look at each other"): Every word looks around at all the 
+other words in the sentence to figure out context. For example, in "The animal didn't cross the 
+street because it was too tired," attention helps the AI realize "it" refers to the animal, 
+not the street.
+2. Feed Forward ("Take a moment to think"): After gathering clues from neighboring words, 
+each word pauses to digest and process what it just learned.
+3. Add & Norm (The Safety Net): Keeps the original memory intact and prevents the math from 
+getting wildly out of balance as information travels up the tower.
 
 Step 3: The Right Tower — The Writer (Decoder)
 
 Now the Writer generates the response, one word at a time:
-1. Masked Multi-Head Attention ("Look only at previous tokens"): When guessing the next word, the Writer is only allowed to look at the words it has already written so far—it is "masked" (blindfolded) from peeking ahead at future words.
-2. Decoder-Encoder Attention ("Look back at the source"): The Writer glances over at the Reader's notes (from the Left Tower) to make sure the words it's writing actually match what you originally asked.
+1. Masked Multi-Head Attention ("Look only at previous tokens"): When guessing the next word, 
+the Writer is only allowed to look at the words it has already written so far—it is "masked" 
+(blindfolded) from peeking ahead at future words.
+2. Decoder-Encoder Attention ("Look back at the source"): The Writer glances over at the Reader's 
+notes (from the Left Tower) to make sure the words it's writing actually match what you originally asked.
 3. Feed Forward ("Think and process"): Just like the Reader, the Writer pauses to organize its thoughts.
 
 Step 4: Picking the Winning Word (The Top)
 
-1. Linear & Softmax: The Writer scores every single word in its 100,000-word vocabulary based on how likely it is to come next (e.g., "Paris": 92%, "London": 4%, "Banana": 0.001%).
-2. Output Probabilities: It picks the highest-scoring word ("Paris"), sends it out to your screen, and loops back to the bottom of the Right Tower to guess the next word—until the answer is complete!
-(Fun Fact: Modern chatbots like GPT-4o and Llama actually throw away the Left Tower completely and just use a giant stack of the Right Tower (Decoder) to predict the next token!)
+1. Linear & Softmax: The Writer scores every single word in its 100,000-word vocabulary 
+based on how likely it is to come next (e.g., "Paris": 92%, "London": 4%, "Banana": 0.001%).
+2. Output Probabilities: It picks the highest-scoring word ("Paris"), 
+sends it out to your screen, and loops back to the bottom of the Right Tower to 
+guess the next word—until the answer is complete!
+(Fun Fact: Modern chatbots like GPT-4o and Llama actually throw away the Left Tower 
+completely and just use a giant stack of the Right Tower (Decoder) to predict the next token!)
 Would you like to see:
 • What Queries, Keys, and Values (Q, K, V) mean using a simple YouTube-search analogy
 • How GPT (Decoder-only) differs from BERT (Encoder-only) for RAG embeddings
 
-Imagine a two-person translation agency: Aarav (the Reader on the left) and Meera (the Writer on the right), working together to translate a sentence.
+Imagine a two-person translation agency: Aarav (the Reader on the left) and Meera 
+(the Writer on the right), working together to translate a sentence.
 Here is their step-by-step story from the bottom of the diagram to the top:
 
 Act 1: Aarav Reads the Message (The Left Tower — Encoder)
 
-1. Inputs & Input Embedding: A client hands Aarav a sentence. Aarav turns each word into a "meaning card" (numbers capturing what the word means).
-2. Positional Encoding: Because Aarav spreads all the cards on his table at once, he stamps a seat number (1, 2, 3...) on each card so he never mixes up word order.
-3. Encoder Self-Attention (Q, K, V): The cards hold a roundtable meeting to understand context. Each card holds up a question (Query), checks every other card's name tag (Key), and borrows helpful context (Value) from the best matches.
-4. Add & Norm: Before moving on, Aarav staples a photocopy of the original card back on (so nothing is forgotten) and tidies up the messy math.
-5. Feed-Forward Network: After chatting with neighbors, each card sits quietly for a moment to think and digest what it just learned.
-6. Nx (Repeat): Aarav repeats this roundtable + quiet thinking routine several times (Nx) until he deeply understands the entire sentence.
+1. Inputs & Input Embedding: A client hands Aarav a sentence. 
+Aarav turns each word into a "meaning card" (numbers capturing what the word means).
+2. Positional Encoding: Because Aarav spreads all the cards on his table at once, 
+he stamps a seat number (1, 2, 3...) on each card so he never mixes up word order.
+3. Encoder Self-Attention (Q, K, V): The cards hold a roundtable meeting to understand context. 
+Each card holds up a question (Query), checks every other card's name tag (Key), and 
+borrows helpful context (Value) from the best matches.
+4. Add & Norm: Before moving on, Aarav staples a photocopy of the original card back on 
+(so nothing is forgotten) and tidies up the messy math.
+5. Feed-Forward Network: After chatting with neighbors, each card sits quietly for a moment 
+to think and digest what it just learned.
+6. Nx (Repeat): Aarav repeats this roundtable + quiet thinking routine several times (Nx) 
+until he deeply understands the entire sentence.
 
 Act 2: Meera Writes the Reply (The Right Tower — Decoder)
 
 Now it is Meera’s turn to write the translated answer, one word at a time:
-7. Outputs (Shifted Right), Embedding & Position: Meera takes the words she has written so far, turns them into meaning cards, and stamps their seat numbers.
-8. Masked Multi-Head Attention: Meera wears blinders—she can only look backward at the words she has already written, never peeking ahead at future words.
-9. Decoder-Encoder Attention: Stuck on what to write next, Meera looks over at Aarav’s desk. She uses her current word's question (Query) to pull the exact facts she needs from Aarav’s finished notes (Keys & Values).
-10. Feed-Forward & Add & Norm (Nx): Just like Aarav, Meera pauses to digest the clues, staples her safety notes, tidies up, and repeats this loop Nx times.
+7. Outputs (Shifted Right), Embedding & Position: Meera takes the words she has written so
+ far, turns them into meaning cards, and stamps their seat numbers.
+8. Masked Multi-Head Attention: Meera wears blinders—she can only look backward at 
+the words she has already written, never peeking ahead at future words.
+9. Decoder-Encoder Attention: Stuck on what to write next, Meera looks over at Aarav’s desk. 
+She uses her current word's question (Query) to pull the exact facts she needs from 
+Aarav’s finished notes (Keys & Values).
+10. Feed-Forward & Add & Norm (Nx): Just like Aarav, Meera pauses to digest the clues, 
+staples her safety notes, tidies up, and repeats this loop Nx times.
 
 Act 3: Picking the Winning Word (The Top)
 
@@ -256,11 +288,18 @@ Positional Encoding	Information about token positions
 
 A Transformer is a deep learning architecture introduced in the 2017 'Attention Is All You Need' paper that processes entire sequences in parallel rather than word-by-word like older RNNs.
 It has two main parts: an Encoder and a Decoder.
-1. First, input tokens are converted into Embeddings and combined with Positional Encodings so the model knows word order despite reading everything simultaneously.
-2. Inside the Encoder, Bidirectional Self-Attention lets every token look both forward and backward across the entire input using Queries, Keys, and Values (Q, K, V) to capture deep context, followed by a Feed-Forward Network and Residual/LayerNorm connections for training stability.
-3. Inside the Decoder, Masked Self-Attention restricts tokens to only look backward at previously generated tokens so it can't cheat by seeing the future. Then, Cross-Attention lets the Decoder query the Encoder's output to stay aligned with the source input.
-4. Finally, a Linear layer and Softmax output probability scores across the vocabulary to predict the next token one step at a time.
-Modern architectures specialize these blocks—for example, BERT is Encoder-only (great for embeddings and search), while GPT and Llama are Decoder-only models trained for next-token generation."
+1. First, input tokens are converted into Embeddings and combined with 
+Positional Encodings so the model knows word order despite reading everything simultaneously.
+2. Inside the Encoder, Bidirectional Self-Attention lets every token look both forward and backward 
+across the entire input using Queries, Keys, and Values (Q, K, V) to capture deep context, 
+followed by a Feed-Forward Network and Residual/LayerNorm connections for training stability.
+3. Inside the Decoder, Masked Self-Attention restricts tokens to only look backward at previously 
+generated tokens so it can't cheat by seeing the future. Then, Cross-Attention lets the 
+Decoder query the Encoder's output to stay aligned with the source input.
+4. Finally, a Linear layer and Softmax output probability scores across the vocabulary to 
+predict the next token one step at a time.
+Modern architectures specialize these blocks—for example, BERT is Encoder-only 
+(great for embeddings and search), while GPT and Llama are Decoder-only models trained for next-token generation."
 
 Cross-Attention aligns the generated output with the source input. 
 While the Decoder's Masked Self-Attention maintains fluency by looking at previously generated tokens, 

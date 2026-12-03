@@ -252,7 +252,155 @@ Employees must change their passwords every 90 days.
 A user asks:
 How frequently should I update my login password?
 
-Why can embedding-based retrieval find the relevant document chunk even though the user didn't use the words "change" or "90 days"?
+Why can embedding-based retrieval find the relevant document chunk even 
+though the user didn't use the words "change" or "90 days"?
 
 Explain in your own words.
+"""
+
+"""
+Correct! You've understood the central idea.
+
+Your answer has two important points:
+1. Semantic similarity: The model understands that "change" and "update" have closely related meanings in this context.
+2. Contextual relationship: Both sentences refer to passwords, so the model recognises that they are discussing the same subject.
+There is one more important detail: the user doesn't need to mention "90 days". The embedding model can still recognise the relationship between the question and the document based on their overall meaning.
+Project 35 completed
+Next: Project 36 — ChromaDB (Vector Database)
+We'll learn:
+1. What a vector database is and why we need one.
+2. Store document chunks and their embeddings in ChromaDB.
+3. Store metadata such as source, page number and chunk ID.
+4. Perform semantic similarity searches.
+5. Retrieve the most relevant chunks for a user query.
+We'll use the chunks created in Project 34, so the next step will 
+connect the concepts you've learned into an actual retrieval system.
+"""
+"""
+Your Project 35 — Text Embeddings and Cosine Similarity is safely backed up.
+
+Next, we'll begin Project 36 — ChromaDB: Building a Vector Database.
+
+We'll start by understanding why storing embeddings in ordinary Python variables isn't sufficient for a practical RAG application.
+
+"""
+"""
+Stage 8 — Project 36: ChromaDB (Vector Database)
+Let's begin!
+
+In Project 35, we generated embeddings using sentence-transformers and compared them using cosine similarity.
+
+Now we'll learn how to store those embeddings and retrieve them efficiently using ChromaDB.
+1. Why do we need a vector database?
+In our previous project, we did something like this:
+
+embeddings = model.encode(sentences)
+
+The embeddings were stored in a Python variable.
+
+This works for a small experiment, but consider a practical RAG application containing:
+- 100 PDF documents.
+- 10,000 document chunks.
+- 10,000 corresponding embeddings.
+- Metadata such as document name, page number and chunk ID.
+If we store everything in ordinary Python variables, we encounter several problems.
+Problem	Explanation
+Persistence	Data disappears when the Python program terminates unless we save it ourselves.
+Retrieval	We need to implement similarity search ourselves.
+Scalability	Managing thousands or millions of vectors becomes cumbersome.
+Metadata	We need to manage document information alongside embeddings.
+Maintenance	Adding, updating and deleting vectors requires additional code.
+
+A vector database helps manage these tasks.
+2. What is ChromaDB?
+
+
+
+
+
+
+
+
+
+
+ChromaDB
+
+A vector database designed to store, manage and search embeddings.
+
+Website: ChromaDB
+
+
+Think of ChromaDB as a database where, instead of searching only through ordinary text fields, we can search using the numerical representations of meaning.
+
+It can store three important things together:
+1. Documents: Actual text chunks.
+2. Embeddings: Numerical vectors representing those chunks.
+3. Metadata: Additional information about each chunk.
+For example:
+
+One ChromaDB record
+
+DOCUMENT
+
+"Employees can work remotely two days per week."
+
+EMBEDDING
+
+[0.0148, -0.0012, 0.0574, ...]
+
+384 numerical dimensions
+
+METADATA
+
+{
+    "source": "company_manual.pdf",
+    "page": 1,
+    "chunk_id": 0
+}
+"""
+"""
+3. How ChromaDB fits into RAG
+Documents (PDF / TXT)
+
+
+Chunking
+
+Break documents into smaller pieces
+
+
+Embedding model
+
+Convert chunks into vectors
+
+
+ChromaDB
+
+Store documents + embeddings + metadata
+
+
+Similarity search
+
+Retrieve relevant chunks
+
+
+LLM generates the answer
+"""
+"""
+ChromaDB is the storage and retrieval component here. It does not replace the embedding model or the LLM.
+
+4. Install ChromaDB
+Let's build this incrementally.
+
+From your activated terminal, run:
+
+uv add chromadb
+
+
+This installs ChromaDB in your existing project environment.
+5. Our first ChromaDB experiment
+Create a new file:
+
+04_python_engineering/36_chromadb_basics.py
+
+Paste the following code:
 """
