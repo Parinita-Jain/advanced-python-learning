@@ -402,3 +402,244 @@ We'll address this in the next stage by making the ingestion process synchronise
 - If a source document is modified, replace its old chunks with newly generated chunks.
 - If a source document is unchanged, avoid unnecessary reprocessing.
 """
+
+"""
+1. Must understand thoroughly
+Topic	What you should understand
+Document ingestion	How TXT/PDF documents are read
+Chunking	Why documents are divided into chunks
+Overlap	Why neighbouring chunks share some text
+Embeddings	How text becomes numerical vectors
+Vector database	Why ChromaDB stores vectors and metadata
+Semantic search	How a query finds relevant chunks
+Distance metrics	What cosine and L2 distances mean
+Metadata filtering	How to filter by source, page or category
+Retrieval quality	Why top-k and thresholds matter
+RAG	How retrieved context is passed to an LLM
+
+2. Must be able to write with reference
+You should gradually become comfortable writing these without copying the entire previous script:
+"""
+
+r"""
+You should understand what each argument does and when to use each method.
+3. No need to memorise
+- Every import statement.
+- Exact regular expressions for paragraph splitting.
+- Every line of PDF extraction code.
+- Exact syntax of every ChromaDB method.
+- Every parameter of SentenceTransformer.
+You can refer to documentation for these.
+What I expect you to be able to do eventually
+For an interview or practical assignment, you should be able to build this flow without blindly copying code:
+Build a basic RAG pipeline
+1. Read a PDF document.
+2. Split it into meaningful chunks.
+3. Generate embeddings for each chunk.
+4. Store embeddings, text and metadata in ChromaDB.
+5. Convert a user's question into an embedding.
+6. Retrieve the most relevant chunks.
+7. Pass the retrieved context to an LLM.
+8. Generate an answer grounded in the retrieved context.
+My recommendation: 70% conceptual understanding, 30% hands-on coding practice. As we progress, I'll gradually reduce the amount of code I provide and ask you to implement small sections yourself.
+Now let's continue: Project 36 — Query the actual policy documents
+We'll create a separate file:
+
+04_python_engineering/36_query_policy_documents.py
+
+The first objective is simple: ask a natural-language question and retrieve the three most relevant chunks from your actual documents, displaying their source and page.
+
+One important learning point: we will preserve the distinction between employee_policy.txt and apextech_company_manual.pdf, particularly when their leave policies conflict.
+
+Before we start, one knowledge-check question:
+
+Why do we generate an embedding for the user's question?
+
+A. To convert the question into a format that can be compared with stored document embeddings.
+
+B. To convert the question into a PDF.
+
+C. To increase the number of chunks in ChromaDB.
+"""
+
+"""
+Exactly. The user's question must be converted into an embedding so that ChromaDB can compare it with the stored document embeddings and retrieve semantically related content.
+
+For example:
+- Stored document: "Employees must change their passwords every 90 days."
+- User query: "How often should I update my login password?"
+The wording differs, but their meanings are closely related. That's the advantage of semantic search over simple keyword matching.
+Project 36 — Exercise 12: Query actual policy documents
+Create this new file:
+
+04_python_engineering/36_query_policy_documents.py
+Step 1: Complete code
+"""
+
+"""
+
+You don't need to write this chunking logic from scratch—you can get pre-built, tested versions directly from open-source AI frameworks like LangChain or LlamaIndex.
+The code you shared is a custom, manual implementation of Recursive Token-Based Text Splitting (commonly used in Retrieval-Augmented Generation, or RAG, pipelines).
+
+1. Where to get this code (Pre-built References)
+
+Instead of writing regex rules and token-counting loops manually, developers rely on established libraries that handle edge cases automatically:
+
+• LangChain (RecursiveCharacterTextSplitter.from_tiktoken_encoder): This is the industry standard. It splits text by paragraphs (\n\n), then sentences, then words, using tiktoken to measure exact chunk sizes and overlaps.
+	• Reference: Search "LangChain RecursiveCharacterTextSplitter tiktoken" in the official LangChain Python documentation.
+• LlamaIndex (SentenceSplitter): Automatically breaks text into chunks while respecting sentence boundaries and token limits using tiktoken.
+	• Reference: Search "LlamaIndex SentenceSplitter documentation".
+• OpenAI Cookbook: OpenAI's official GitHub repository has copy-pasteable notebooks showing how to chunk long documents using tiktoken.
+	• Reference: Search "OpenAI Cookbook embedding long inputs".
+
+Example using LangChain (Replaces ~70 lines of your code):
+
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
+    encoding_name="o200k_base",
+    chunk_size=500,
+    chunk_overlap=50
+)
+
+chunks = splitter.split_text(your_text)
+
+
+2. Why does the script have "Ingest, then Chunk, then Ingest and Chunk"?
+
+This comes down to how Python organizes code vs. how Python executes it:
+1. Section 1 (Ingestion - not shown): Defines the helper functions (ingest_txt, ingest_pdf) that know how to read raw files into text. Nothing runs yet.
+2. Section 2 (Chunking): Defines the helper functions (split_into_paragraphs, chunk_document) that know how to slice text into smaller pieces. Nothing runs yet.
+3. Section 3 (Ingest and Chunk All Files): This is the orchestrator (prepare_chunks()). When you actually call this function, it loops through your folder and combines Section 1 and Section 2—first calling ingest_* to read every file, and then immediately passing that text into chunk_document to slice it up and attach metadata.
+In short: Sections 1 and 2 build the tools, and Section 3 is the assembly line that actually uses both tools together on your files.
+"""
+
+"""
+This code is written in a very clean, modular "from-scratch" style, which is great for learning and full control,
+ though in real-world projects, developers usually use libraries like LangChain to cut the code length in half.
+Your script is actually well-structured—breaking a RAG (Retrieval-Augmented Generation) pipeline into clear stages 
+(Ingest → Chunk → Embed → Store) is standard best practice. 
+However, writing custom regex and token-splitting loops manually is usually avoided when frameworks can 
+do it cleanly in a few lines.
+
+Complete Easier Version (Using LangChain)
+
+Here is the exact same pipeline using langchain packages. It removes all the manual regex, tiktoken loops, and explicit embedding calls, reducing ~250 lines of code to ~60 lines.
+Prerequisites (install once):
+"""
+"""
+pip install langchain-community langchain-text-splitters langchain-huggingface langchain-chroma pypdf tiktoken
+
+from pathlib import Path
+from langchain_community.document_loaders import PyPDFLoader, TextLoader
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_chroma import Chroma
+
+# 1. Setup Paths & Config
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DOCUMENTS_FOLDER = PROJECT_ROOT / "documents"
+CHROMA_FOLDER = PROJECT_ROOT / "chroma_db"
+COLLECTION_NAME = "hr_policies_v2"  # <-- Changed collection name
+
+def main():
+    # 2. Load (Ingest) all TXT and PDF files
+    raw_docs = []
+    for file_path in DOCUMENTS_FOLDER.iterdir():
+        if file_path.suffix.lower() == ".txt":
+            loader = TextLoader(str(file_path), encoding="utf-8")
+            raw_docs.extend(loader.load())
+        elif file_path.suffix.lower() == ".pdf":
+            loader = PyPDFLoader(str(file_path))
+            raw_docs.extend(loader.load())
+
+    if not raw_docs:
+        print("No documents found.")
+        return
+
+    # 3. Chunk Documents using tiktoken
+    splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
+        encoding_name="cl100k_base",
+        chunk_size=200,
+        chunk_overlap=50,
+    )
+    chunks = splitter.split_documents(raw_docs)
+    print(f"Total chunks created: {len(chunks)}")
+
+    # 4. Initialize Embedding Model
+    embeddings = HuggingFaceEmbeddings(
+        model_name="sentence-transformers/all-MiniLM-L6-v2"
+    )
+
+    # 5. Generate Embeddings & Store in ChromaDB automatically
+    vector_store = Chroma.from_documents(
+        documents=chunks,
+        embedding=embeddings,
+        collection_name=COLLECTION_NAME,
+        persist_directory=str(CHROMA_FOLDER),
+        collection_metadata={"hnsw:space": "cosine"},
+    )
+
+    print(f"Successfully stored {vector_store._collection.count()} records in '{COLLECTION_NAME}'.")
+
+if __name__ == "__main__":
+    main()
+
+"""
+
+r"""
+
+What Changed & Why It's Easier
+
+• Automatic Metadata: PyPDFLoader and TextLoader automatically attach source and page metadata to every page—no manual dictionaries needed.
+• Built-in Token Splitting: RecursiveCharacterTextSplitter.from_tiktoken_encoder replaces your entire split_into_paragraphs, split_long_paragraph, and chunk_document functions while keeping paragraph boundaries intact.
+• One-Step Embed & Store: Chroma.from_documents automatically generates the embeddings, creates unique IDs, and saves everything to disk in a single step.
+• Note on None Metadata: In your original script, setting "page": None for .txt files can sometimes trigger warnings or errors in newer versions of ChromaDB (which prefer strings, ints, or floats). LangChain handles this cleanly out of the box.
+
+"""
+
+"""
+No, chunks are still human-readable text—they only become numbers during the Embed step.
+Here is a quick revision of the four stages and what the data looks like at each point:
+
+1. Ingest (Raw Files → Full Text)
+
+• What happens: Python reads .pdf or .txt files from your folder and extracts all the words inside them.
+• Data format: Long strings of plain text (e.g., an entire 10-page policy document).
+
+2. Chunk (Full Text → Small Text Pieces)
+
+• What happens: The long text is sliced into smaller, overlapping paragraphs or blocks (e.g., 200 tokens long).
+• Data format: Still plain text strings. (tiktoken temporarily converts text to numbers just to count how big the slice is, then converts it right back to text so you can read and store it).
+
+3. Embed (Small Text Pieces → Numbers)
+
+• What happens: The embedding model (all-MiniLM-L6-v2) reads each text chunk and translates its meaning into a list of decimal numbers (a vector).
+• Data format: Numbers—specifically, a list of 384 floating-point numbers per chunk (e.g., [0.021, -0.145, 0.892, ...]).
+
+4. Store (Text + Numbers + Metadata → Vector Database)
+
+• What happens: ChromaDB saves everything together in one place.
+• Data format: Each saved record contains:
+	• The Vector (Numbers): Used for fast mathematical similarity search.
+	• The Document (Text Chunk): Kept alongside the numbers so ChromaDB can return the actual readable text to your LLM when a match is found.
+	• The Metadata: Extra info like filename and page number.
+
+"""
+
+"""
+tiktoken.encode and decode are used purely as a "measuring tape" to slice text accurately by token count—not to create embeddings.
+Because AI models have strict token limits (not character or word limits), slicing by characters (like text[:500]) can accidentally exceed a model's limit or cut words in half awkwardly.
+Here is why your code does that quick round-trip in split_long_paragraph:
+1. encode (Text → Token IDs): Converts a long paragraph into a list of token IDs so Python can use standard list slicing (token_ids[0:200]) to grab exactly 200 tokens.
+2. decode (Token IDs → Text): Turns those 200 token IDs immediately back into clean, readable text so the next stage (the embedding model and ChromaDB) receives actual words instead of meaningless token IDs.
+
+Think of it like cutting a ribbon
+
+• Text is the ribbon.
+• encode puts inch marks along the ribbon so you can cut at exact 200-token intervals.
+• decode gives you back the cut piece of ribbon as usable text.
+• Embeddings (the next step) analyze what that piece of ribbon actually means.
+(Note: Token IDs from tiktoken are just dictionary lookup numbers like 15339 for "hello", whereas embeddings are 384-dimensional vectors representing semantic meaning.)
+
+"""
