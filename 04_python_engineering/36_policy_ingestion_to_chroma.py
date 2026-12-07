@@ -299,6 +299,71 @@ def main():
 if __name__ == "__main__":
     main()
 
+
+r"""
+re.split(
+        r"\n\s*\n|(?=^\s*\d+\.\s)",
+        text,
+        flags=re.MULTILINE
+
+split a block of text into chunks whenever it sees either a blank line OR a numbered list item (like 1. , 2. , 10. ) at the start of a line.
+In a RAG pipeline, this is a smart way to chunk policy documents by paragraphs and numbered rules/sections instead of cutting text blindly by character count.
+
+
+Rule 1: \n\s*\n (Split on Blank Lines)
+
+• \n — A newline character.
+• \s* — Zero or more whitespace characters (spaces or tabs on an "empty" line).
+• \n — Another newline character.
+• Meaning: Whenever there is an empty line separating two paragraphs, split the text there (and remove the blank line).
+
+
+Rule 2: (?=^\s*\d+\.\s) (Split Before Numbered Items)
+
+• (?= ... ) — Positive Lookahead. This is the cleverest part: it tells Python "split right BEFORE this pattern, but keep the number attached to the next chunk" (so 1. Sick Leave stays together instead of deleting 1. ).
+• ^ — Start of a line (enabled by flags=re.MULTILINE).
+• \s* — Optional leading spaces/indentation.
+• \d+ — One or more digits (1, 2, 15, etc.).
+• \. — A literal period (.).
+• \s — A space after the period.
+
+
+Quick Example in Action
+
+Suppose your policy text looks like this:
+text
+Company Leave Policy
+
+1. Sick Leave: Employees get 10 days per year.
+2. Casual Leave: Employees get 7 days per year.
+Use code with caution.
+Running re.split(r"\n\s*\n|(?=^\s*\d+\.\s)", text, flags=re.MULTILINE) produces:
+python
+[
+    "Company Leave Policy",
+    "1. Sick Leave: Employees get 10 days per year.\n",
+    "2. Casual Leave: Employees get 7 days per year."
+]
+Use code with caution.
+Notice how:
+1. It split after "Company Leave Policy" because of the blank line (\n\s*\n).
+2. It split right before "2. Casual Leave" even though there was no blank line between item 1 and item 2, while keeping "2. " intact at the beginning of that chunk!
+
+
+"""
+
+r"""
+
+1. reader.pages Is Already Divided by Page
+
+When PdfReader(file_path) opens a PDF, it parses the file's internal structure and exposes reader.pages—
+an ordered list of individual page objects ([Page 1, Page 2, Page 3, ...]).
+
+By the time the PDF is completely read and return documents runs, you don't have one giant string—you have a list 
+of separate page dictionaries, where each entry already carries its own "page" tag.
+
+
+"""
 r"""
 Step 2 — Run the script
 python .\04_python_engineering\36_policy_ingestion_to_chroma.py
@@ -641,5 +706,18 @@ Think of it like cutting a ribbon
 • decode gives you back the cut piece of ribbon as usable text.
 • Embeddings (the next step) analyze what that piece of ribbon actually means.
 (Note: Token IDs from tiktoken are just dictionary lookup numbers like 15339 for "hello", whereas embeddings are 384-dimensional vectors representing semantic meaning.)
+
+"""
+
+"""
+
+3 Ways Metadata Is Used in RAG
+
+1. Source Citations (Trust & Auditing):
+You can pass source and page into your LLM prompt (just like you did in build_prompt()) so the AI can answer: "You get 10 sick leaves per year (Source: leave_policy.pdf, Page 3)."
+2. Metadata Filtering (Pre-filtering Before Search):
+Vector databases let you filter by metadata before doing similarity search. For example, if a user asks a question only about PDFs or a specific policy file, you can pass where={"source": "leave_policy.pdf"} to collection.query() so it ignores all other files.
+3. Evaluation (Calculating MRR / Recall):
+In your evaluation_dataset loop, retrieved_sources = results["metadatas"][0] lets your test script automatically check whether the expected filename or page number showed up in the top 3 results without having to compare raw text strings.
 
 """
