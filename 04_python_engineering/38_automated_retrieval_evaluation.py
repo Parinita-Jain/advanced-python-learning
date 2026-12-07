@@ -745,11 +745,13 @@ F1	Balance between precision and recall.
 False abstentions	Answerable questions for which no source was retrieved.
 False acceptances	Unanswerable questions for which at least one source was accepted.
 Abstention accuracy	Proportion of unanswerable questions correctly rejected.
-Expected result based on your previous output: With Top-K 2 and threshold 0.70, answerable-query precision should be 62.50%, recall 100%, F1 approximately 76.92%, and maternity abstention accuracy 0%.
+Expected result based on your previous output: With Top-K 2 and threshold 0.70, 
+answerable-query precision should be 62.50%, recall 100%, F1 approximately 76.92%, and maternity abstention accuracy 0%.
 
 This is a more meaningful evaluation because the maternity test no longer artificially reduces answerable-query precision.
 
-Run it and share the output. We'll then discuss how to improve the system's ability to recognise irrelevant context without rejecting valid documents.
+Run it and share the output. We'll then discuss how to improve the system's ability to recognise irrelevant 
+context without rejecting valid documents.
 """
 
 r"""
@@ -776,7 +778,8 @@ Your system retrieves all five expected source instances across the four answera
 
 However, it also retrieves three irrelevant source instances.
 
-More importantly, it fails the maternity leave test: it accepts two sources even though neither contains the requested information.
+More importantly, it fails the maternity leave test: 
+it accepts two sources even though neither contains the requested information.
 
 This demonstrates that retrieval similarity alone cannot reliably establish whether a document contains an answer.
 3. The next improvement: Query-specific relevance checking
@@ -795,7 +798,8 @@ Approach B — Add a relevance-checking stage
 - Abstain if no relevant chunks remain.
 For practical RAG engineering, I recommend learning both, starting with Approach A and then implementing Approach B.
 4. One important question before proceeding
-A reranker is particularly relevant to your earlier Corporate Memory RAG project, where retrieval latency and reranking cost were concerns.
+A reranker is particularly relevant to your earlier Corporate Memory RAG project, 
+where retrieval latency and reranking cost were concerns.
 
 Which approach would you prefer to learn first?
 A. Retrieval optimization
@@ -805,4 +809,69 @@ B. Relevance checking
 
 Add a separate stage to determine whether retrieved chunks actually answer the question.
 Continue
+"""
+
+r"""
+This updated script is a major upgrade over your first version: 
+it separates answerable questions (Tests 1–4) from unanswerable questions (Test 5) 
+and introduces the F1 Score and Abstention Accuracy so a single metric doesn't mislead you when 
+tuning TOP_K and DISTANCE_THRESHOLD.
+
+1. What Changed at the Top (Hyperparameters)
+
+• TOP_K = 2 (down from 3): Pulls fewer chunks per query, which reduces noise and helps keep Precision high.
+• DISTANCE_THRESHOLD = 0.70 (up from 0.50): Allows chunks with slightly higher embedding distance
+ (less strict similarity) to pass through. This helps catch valid answers 
+ (increasing Recall) without accidentally blocking legitimate matches.
+
+2. The Core Logic Upgrade: Splitting Answerable vs. Unanswerable
+
+In your previous script, abstentions were lumped together. 
+Here, two boolean flags separate every test case into a clear 2×2 matrix:
+python
+is_answerable = bool(expected_sources)   # True for Tests 1–4, False for Test 5
+abstained = not bool(retrieved_sources)  # True if no chunk had distance <= 0.70
+Use code with caution.
+
+Scenario	is_answerable	abstained	Metric Tracked	What It Means
+Good Retrieval	True (Tests 1–4)	False	total_correct_sources	System found documents; graded for Precision & Recall.
+False Abstention	True (Tests 1–4)	True	false_abstentions += 1	Bad: System stayed silent even though an answer existed (threshold too strict).
+Correct Abstention	False (Test 5)	True	correct_abstentions += 1	Good: System properly refused an out-of-scope question.
+False Acceptance	False (Test 5)	False	false_acceptances += 1	Bad: System retrieved irrelevant chunks for maternity leave (threshold too loose).
+
+
+3. New Summary Metrics Explained
+
+
+A. F1 Score (For Answerable Questions)
+
+python
+f1_score = 2 * precision * recall / (precision + recall)
+Use code with caution.
+• Why you need it: Raising DISTANCE_THRESHOLD to 0.70 boosts Recall 
+(fewer missed documents) but can hurt Precision 
+(more irrelevant files sneaking in). The F1 Score is the harmonic mean of both—giving you one balanced number to 
+judge whether TOP_K = 2 and DISTANCE_THRESHOLD = 0.70 is actually better than TOP_K = 3 and 0.50.
+
+B. Abstention Accuracy (For Unanswerable Questions)
+
+python
+abstention_accuracy = correct_abstentions / unanswerable_questions
+Use code with caution.
+• Measures what percentage of out-of-scope questions (like Test 5) your retriever 
+successfully blocked before they ever reach the LLM. 
+With 1 unanswerable question in your dataset, this will either be 100.00% 
+(if 0.70 blocks maternity leave) or 0.00% (if 0.70 is too loose and lets a chunk through).
+
+4. One Subtle Catch to Watch Out For
+
+Notice that TOP_K = 2 on Test 3:
+• Test 3 expects 2 distinct files: "employee_policy.txt" and "apextech_company_manual.pdf".
+• If the top 2 closest chunks in ChromaDB both come from "apextech_company_manual.pdf", retrieved_sources 
+(a set) will only have 1 unique filename, capping Test 3's maximum possible recall at 50% (1 / 2) 
+unless TOP_K is at least 3 or 4.
+If you share the terminal output when you run this script, 
+I can help you interpret your exact Precision, Recall, and Abstention scores and 
+recommend the ideal TOP_K and DISTANCE_THRESHOLD values.
+
 """
