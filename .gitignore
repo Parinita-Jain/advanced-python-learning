@@ -27,3 +27,6 @@ htmlcov/
 *.log
 
 chroma_db/
+
+# SQLite database files
+*.db

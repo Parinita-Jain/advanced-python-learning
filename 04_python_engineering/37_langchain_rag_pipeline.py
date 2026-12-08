@@ -175,7 +175,10 @@ def retrieve_documents(vector_store, query):
     return accepted_results
 
 
+
 def build_prompt(query, retrieved_results):
+
+    start_time = time.perf_counter()
 
     context_parts = []
 
@@ -191,7 +194,7 @@ def build_prompt(query, retrieved_results):
                 Content:
                 {document.page_content}
                 """
-            )
+        )
 
     context = "\n".join(context_parts)
 
@@ -218,6 +221,15 @@ def build_prompt(query, retrieved_results):
 
         Answer:
         """
+
+    end_time = time.perf_counter()
+
+    context_preparation_time = end_time - start_time
+
+    print(
+        f"Context preparation time: "
+        f"{context_preparation_time:.6f} seconds"
+    )
 
     return prompt
 
