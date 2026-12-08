@@ -875,3 +875,46 @@ I can help you interpret your exact Precision, Recall, and Abstention scores and
 recommend the ideal TOP_K and DISTANCE_THRESHOLD values.
 
 """
+r"""
+Your script now evaluates retrieval quality using:
+- Precision: How many retrieved sources are relevant?
+- Recall: How many expected sources were retrieved?
+- F1 score: Balance between precision and recall.
+- Abstention accuracy: Does the system correctly abstain when no relevant information exists?
+- False acceptance: Does it retrieve documents for an unanswerable question?
+- False abstention: Does it fail to retrieve documents for an answerable question?
+One important limitation: your current evaluation uses source-level metrics, not chunk-level metrics. It also has only five test questions, so the results are useful for learning but not sufficient to judge production performance.
+What next?
+I recommend moving to Project 39 — Automated RAG Generation Evaluation.
+
+So far, we have evaluated whether the correct documents are retrieved. Now we need to evaluate whether the LLM generates a good answer from those documents.
+Project 39 learning plan
+Step	What we will implement
+1	Create a generation evaluation dataset with expected answers
+2	Run the complete RAG pipeline for each question
+3	Evaluate faithfulness — is the answer supported by retrieved context?
+4	Evaluate answer relevance — does it answer the question?
+5	Evaluate context relevance — is the retrieved context useful?
+6	Calculate evaluation scores
+7	Compare results and identify failure cases
+
+We will initially implement the evaluation ourselves using Python, without introducing RAGAS. This will help you understand the underlying logic before using an evaluation framework.
+Why this matters for your AI/ML interview
+You should be able to explain:
+I evaluated my RAG pipeline at both retrieval and generation levels. For retrieval, I used Precision, Recall and F1 score, along with abstention checks. For generation, I evaluated faithfulness, answer relevance and context relevance to identify hallucinations and irrelevant responses.
+
+"""
+"""
+Let's start Project 39 — Automated RAG Generation Evaluation.
+
+In Project 38, we evaluated whether the retriever finds the right documents. Now we'll evaluate whether the LLM produces a correct, relevant and context-supported answer.
+Step 1 — Create the generation evaluation dataset
+We will reuse the same five questions from Project 38, but add two new fields:
+- expected_answer: What a good answer should contain.
+- expected_sources: Which documents should support the answer.
+Create a new file:
+
+04_python_engineering/39_rag_generation_evaluation.py
+
+Add this code:
+"""

@@ -1,3 +1,4 @@
+import time
 
 from pathlib import Path
 import hashlib
@@ -99,16 +100,67 @@ def create_vector_store(chunks, embeddings):
     return vector_store
 
 
+def initialize_vector_store():
+
+    print("Loading documents...")
+
+    documents = load_documents()
+
+    if not documents:
+        raise ValueError("No documents found.")
+
+    print("Total loaded documents:", len(documents))
+
+    chunks = split_documents(documents)
+
+    print("Total chunks:", len(chunks))
+
+    print("Loading embedding model...")
+
+    embeddings = HuggingFaceEmbeddings(
+        model_name="sentence-transformers/all-MiniLM-L6-v2"
+    )
+
+    print("Creating vector store...")
+
+    vector_store = create_vector_store(chunks, embeddings)
+
+    print(
+        "Total records in ChromaDB:",
+        vector_store._collection.count()
+    )
+
+    return vector_store
+
+
 # 5. Retrieve documents based on user query
+
 
 def retrieve_documents(vector_store, query):
 
-    DISTANCE_THRESHOLD = 0.50
+    DISTANCE_THRESHOLD = 0.70
+
+    start_time = time.perf_counter()
 
     results = vector_store.similarity_search_with_score(
         query,
         k=3
     )
+
+    end_time = time.perf_counter()
+
+    retrieval_time = end_time - start_time
+
+    print("\n--- Retrieval Debug ---")
+
+    for document, distance in results:
+        print(
+            "Source:",
+            Path(document.metadata.get("source", "Unknown")).name
+        )
+        print("Distance:", round(distance, 4))
+
+    print(f"Retrieval time: {retrieval_time:.6f} seconds")
 
     accepted_results = [
         (document, distance)
@@ -121,6 +173,7 @@ def retrieve_documents(vector_store, query):
         return []
 
     return accepted_results
+
 
 def build_prompt(query, retrieved_results):
 
@@ -168,6 +221,7 @@ def build_prompt(query, retrieved_results):
 
     return prompt
 
+
 def generate_answer(prompt):
 
     api_key = os.getenv("GROQ_API_KEY")
@@ -176,6 +230,8 @@ def generate_answer(prompt):
         raise ValueError("GROQ_API_KEY not found in environment.")
 
     client = Groq(api_key=api_key)
+
+    start_time = time.perf_counter()
 
     response = client.chat.completions.create(
         model="openai/gpt-oss-120b",
@@ -188,7 +244,40 @@ def generate_answer(prompt):
         max_completion_tokens=500
     )
 
+    end_time = time.perf_counter()
+
+    generation_time = end_time - start_time
+
+    print(f"LLM generation time: {generation_time:.6f} seconds")
+
     return response.choices[0].message.content
+
+
+def run_rag_query(vector_store, query):
+
+    retrieved_results = retrieve_documents(
+        vector_store,
+        query
+    )
+
+    if not retrieved_results:
+        return {
+            "retrieved_results": [],
+            "answer": (
+                "The available documents do not contain "
+                "sufficient information to answer this question."
+            )
+        }
+
+    prompt = build_prompt(query, retrieved_results)
+
+    answer = generate_answer(prompt)
+
+    return {
+        "retrieved_results": retrieved_results,
+        "answer": answer
+    }
+
 
 def main():
 
@@ -1872,7 +1961,7 @@ No sufficiently relevant documents found.
 (advanced-python-learning) C:\Users\hp\Documents\Austria\Advanced_python_learning>
 """
 
-"""
+r"""
 C:\Users\hp\Documents\Austria\Advanced_python_learning>
 Perfect. This is a successful abstention test. Your RAG pipeline correctly refused to generate an answer when it couldn't find sufficiently relevant information.
 
