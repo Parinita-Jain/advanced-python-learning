@@ -9,6 +9,9 @@ DB_PATH = "semantic_cache.db"
 
 CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
 
+# Load embedding model
+model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+
 
 def initialize_cache():
 
@@ -25,13 +28,16 @@ def initialize_cache():
             created_at REAL NOT NULL
         )
     """)
-    '''
+
     cursor.execute("""
-        ALTER TABLE semantic_cache
-        ADD COLUMN created_at REAL
-    """)
-    '''
+            CREATE TABLE IF NOT EXISTS cache_metadata (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
+
     cursor.execute("PRAGMA table_info(semantic_cache)")
+    
     columns = [column[1] for column in cursor.fetchall()]
 
     if "created_at" not in columns:
@@ -47,6 +53,48 @@ def initialize_cache():
     connection.close()
 
 
+
+def check_knowledge_base_version(current_version):
+
+    connection = sqlite3.connect(DB_PATH)
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT value
+        FROM cache_metadata
+        WHERE key = ?
+    """, ("knowledge_base_version",))
+
+    result = cursor.fetchone()
+
+    if result is None:
+
+        cursor.execute("""
+            INSERT INTO cache_metadata (key, value)
+            VALUES (?, ?)
+        """, ("knowledge_base_version", current_version))
+
+        print("Initial knowledge-base version recorded.")
+
+    elif result[0] != current_version:
+
+        cursor.execute("DELETE FROM semantic_cache")
+
+        cursor.execute("""
+            UPDATE cache_metadata
+            SET value = ?
+            WHERE key = ?
+        """, (current_version, "knowledge_base_version"))
+
+        print("Knowledge base changed!")
+        print("Old semantic cache cleared.")
+
+    else:
+
+        print("Knowledge base unchanged. Existing cache retained.")
+
+    connection.commit()
+    connection.close()
 
 def find_similar_response(query_embedding, similarity_threshold=0.55):
 
@@ -149,39 +197,36 @@ def store_response(query, embedding, answer):
     connection.close()
 
 
-# Load embedding model
-model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
-
-question_1 = "How often should employees change their passwords?"
-
-question_2 = "What is the password rotation frequency?"
-
-question_3 = "How many days of annual leave are available?"
-
-# Generate embeddings
-embedding_1 = model.encode([question_1])
-embedding_2 = model.encode([question_2])
-embedding_3 = model.encode([question_3])
-
-# Compare embeddings
-similarity_12 = cosine_similarity(
-    embedding_1, embedding_2
-)[0][0]
-
-similarity_13 = cosine_similarity(
-    embedding_1, embedding_3
-)[0][0]
-
-print("Embedding shape:", embedding_1.shape)
-
-print("\nQuestion 1 vs Question 2:",
-      round(float(similarity_12), 4))
-
-print("Question 1 vs Question 3:",
-      round(float(similarity_13), 4))
-
-
 def main():
+
+    question_1 = "How often should employees change their passwords?"
+
+    question_2 = "What is the password rotation frequency?"
+
+    question_3 = "How many days of annual leave are available?"
+
+    # Generate embeddings
+    embedding_1 = model.encode([question_1])
+    embedding_2 = model.encode([question_2])
+    embedding_3 = model.encode([question_3])
+
+    # Compare embeddings
+    similarity_12 = cosine_similarity(
+        embedding_1, embedding_2
+    )[0][0]
+
+    similarity_13 = cosine_similarity(
+        embedding_1, embedding_3
+    )[0][0]
+
+    print("Embedding shape:", embedding_1.shape)
+
+    print("\nQuestion 1 vs Question 2:",
+        round(float(similarity_12), 4))
+
+    print("Question 1 vs Question 3:",
+        round(float(similarity_13), 4))
+
 
     initialize_cache()
 
@@ -1024,33 +1069,110 @@ We'll use these to decide exactly where the cache lookup and storage should happ
 
 We'll make the integration one change at a time and avoid unnecessary Groq API calls.
 """
+r"""
+
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Embedding shape: (1, 384)
+
+Question 1 vs Question 2: 0.572
+Question 1 vs Question 3: 0.3462
+created_at column already exists.
+New response stored in semantic cache.
+Closest cached query: How often should employees change their passwords?
+Similarity: 0.572
+Semantic Cache HIT
+
+Cached Answer: Employees should change their passwords every 90 days.
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> 
+
+
+"""
 
 r"""
-Thanks. Your Project 37 structure is clear. We can integrate semantic caching without changing generate_answer() or initialize_vector_store().
+Step 2: Connect the semantic cache to Project 37
+Before modifying Project 37, let's check its current structure.
 
-The best place to integrate it is inside run_rag_query():
-- Check the semantic cache first.
-- If there's a valid cache hit, return the cached answer without retrieval or Groq.
-- If there's a cache miss, execute your existing RAG pipeline.
-- Store the newly generated answer in the semantic cache.
-Before modifying Project 37, let's make Project 43 reusable.
-Project 44 — Step 1: Prepare the semantic cache module
-Open:
-
-04_python_engineering/43_semantic_caching.py
-
-We need to prevent its experimental code and main() from executing when another Python file imports it.
-
-At the bottom, you currently have:
-if __name__ == "__main__":    main()
-That's already correct. Keep it.
-
-Now, add this reusable function at the bottom, above that if __name__ block:
-def get_query_embedding(query):    
-    return model.encode(query)
-This lets Project 37 generate query embeddings using the same model.
-
-One important detail: Your semantic cache currently stores answers based on query similarity alone. We'll add knowledge-base version checking before relying on cache hits in the integrated pipeline.
-
-For now, just add get_query_embedding() and tell me when done.
+Open 04_python_engineering/37_langchain_rag_pipeline.py and share these two sections:
+1. The import statements at the top.
+2. The complete run_rag_query() function.
+We'll integrate the cache without changing your existing retrieval, prompt-building, or LLM-generation logic unnecessarily.
 """
+r"""
+Import Project 43 into Project 37
+Your filename starts with a number (43_semantic_caching.py), so we cannot use a normal Python import statement.
+
+1. Add this import to the top of 37_langchain_rag_pipeline.py:
+from importlib import import_module
+
+
+
+2. Immediately below your existing imports, add:
+semantic_cache = import_module("43_semantic_caching")
+
+
+
+This gives Project 37 access to these functions:
+- semantic_cache.initialize_cache()
+- semantic_cache.get_query_embedding(query)
+- semantic_cache.find_similar_response(embedding)
+- semantic_cache.store_response(query, embedding, answer)
+Don't modify run_rag_query() yet.
+
+Why this approach? Python's import_module() allows us to import a module whose filename begins with a number.
+"""
+
+r"""
+
+**************************************************************************
+
+
+
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> uv run python 04_python_engineering/43_semantic_caching.py
+Loading weights: 100%|████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 1839.44it/s]
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Embedding shape: (1, 384)
+
+Question 1 vs Question 2: 0.572
+Question 1 vs Question 3: 0.3462
+created_at column already exists.
+Existing cache entry updated.
+Closest cached query: How often should employees change their passwords?
+Similarity: 0.572
+Semantic Cache HIT
+
+Cached Answer: Employees should change their passwords every 90 days.
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> 
+
+"""
+
+r"""
+
+The new cache_metadata table was created without errors (SQLite does not print a message when it creates a table).
+
+One important point: you have added the table, but haven't added the check_knowledge_base_version() function yet. So automatic invalidation is not active.
+Step 7.2 — Add the version-checking function
+In 43_semantic_caching.py, add the following function immediately after initialize_cache():
+"""
+r"""
+Now we'll connect the document fingerprint to the cache-version function.
+Step 7.3 — Add the document fingerprint function
+Open 37_langchain_rag_pipeline.py.
+
+Add this function immediately after the configuration constants:
+
+
+What does this detect?
+Document change	Detected?
+Edit an existing PDF	Yes
+Edit a TXT file	Yes
+Add a new document	Yes
+Delete a document	Yes
+Rename a document	Yes
+No changes	No new version
+The function reads the source files as bytes. It does not extract PDF text, split documents, or generate embeddings.
+
+For now, just add and save this function. Don't run the application yet. Next, we'll connect it to main() so version checking happens before the semantic-cache lookup.
+
+
+"""
+

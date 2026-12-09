@@ -12,6 +12,10 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 
+from importlib import import_module
+
+semantic_cache = import_module("43_semantic_caching")
+
 load_dotenv(override=True)
 
 # 1. Paths and configuration
@@ -22,6 +26,30 @@ CHROMA_FOLDER = PROJECT_ROOT / "chroma_db"
 
 COLLECTION_NAME = "hr_policies_v2"
 
+
+def get_knowledge_base_version():
+
+    hasher = hashlib.sha256()
+
+    supported_extensions = {".pdf", ".txt"}
+
+    files = sorted(
+        file_path
+        for file_path in DOCUMENTS_FOLDER.iterdir()
+        if file_path.is_file()
+        and file_path.suffix.lower() in supported_extensions
+    )
+
+    for file_path in files:
+
+        # Include filename to detect renames
+        hasher.update(file_path.name.encode("utf-8"))
+
+        # Include file content to detect modifications
+        file_content = file_path.read_bytes()
+        hasher.update(file_content)
+
+    return hasher.hexdigest()
 
 # 2. Load documents
 
@@ -175,7 +203,6 @@ def retrieve_documents(vector_store, query):
     return accepted_results
 
 
-
 def build_prompt(query, retrieved_results):
 
     start_time = time.perf_counter()
@@ -267,6 +294,32 @@ def generate_answer(prompt):
 
 def run_rag_query(vector_store, query):
 
+    query_embedding = None
+
+    # 1. Generate query embedding
+    # Avoid semantic caching for compound questions
+    if " and " in query.lower():
+        print("\nCompound question detected. Skipping semantic cache.")
+        cached_answer = None
+    else:
+        query_embedding = semantic_cache.get_query_embedding(query)
+
+        cached_answer = semantic_cache.find_similar_response(
+            query_embedding
+        )
+
+    if cached_answer:
+        print("\nReturning answer from semantic cache.")
+
+        return {
+            "retrieved_results": [],
+            "answer": cached_answer,
+            "cache_hit": True
+        }
+
+    # 3. Cache miss: continue with normal RAG pipeline
+    print("\nSemantic cache miss. Running RAG pipeline...")
+
     retrieved_results = retrieve_documents(
         vector_store,
         query
@@ -278,22 +331,76 @@ def run_rag_query(vector_store, query):
             "answer": (
                 "The available documents do not contain "
                 "sufficient information to answer this question."
-            )
+            ),
+            "cache_hit": False
         }
 
+    # 4. Build prompt and generate answer
     prompt = build_prompt(query, retrieved_results)
 
     answer = generate_answer(prompt)
 
+    # 5. Store successful answer in semantic cache
+    if query_embedding is not None:
+        semantic_cache.store_response(
+            query,
+            query_embedding,
+            answer
+        )
+
     return {
         "retrieved_results": retrieved_results,
-        "answer": answer
+        "answer": answer,
+        "cache_hit": False
     }
 
 
 def main():
 
-    print("Loading documents...")
+    print("Initializing semantic cache...")
+    semantic_cache.initialize_cache()
+
+    print("\nChecking knowledge-base version...")
+
+    current_version = get_knowledge_base_version()
+
+    semantic_cache.check_knowledge_base_version(
+        current_version
+    )
+
+    # Ask the question first
+
+    # Ask the question first
+    query = input("\nEnter your question: ")
+
+    # Check semantic cache before loading documents
+    query_embedding = None
+
+    if " and " in query.lower():
+        print("\nCompound question detected. Skipping semantic cache.")
+        cached_answer = None
+    else:
+        query_embedding = semantic_cache.get_query_embedding(query)
+
+        cached_answer = semantic_cache.find_similar_response(
+            query_embedding
+        )
+
+    if cached_answer:
+
+        print("\n========== QUESTION ==========")
+        print(query)
+
+        print("\n========== CACHE STATUS ==========")
+        print("Cache HIT")
+
+        print("\n========== ANSWER ==========")
+        print(cached_answer)
+
+        return
+
+    # Cache MISS: initialise the RAG pipeline
+    print("\nSemantic cache miss. Initializing RAG pipeline...")
 
     documents = load_documents()
 
@@ -324,60 +431,49 @@ def main():
         vector_store._collection.count()
     )
 
-    # Ask a question
-  
-    query = input("\nEnter your question: ")
-
+    # Run RAG without repeating the cache lookup
     retrieved_results = retrieve_documents(vector_store, query)
 
-    print("\n--- DEBUG: Retrieved documents ---")
+    if not retrieved_results:
+        answer = (
+            "The available documents do not contain "
+            "sufficient information to answer this question."
+        )
+    else:
+        prompt = build_prompt(query, retrieved_results)
+        answer = generate_answer(prompt)
 
-    for document, distance in retrieved_results:
-        print("\nSource:", document.metadata.get("source"))
-        print("Distance:", distance)
-        print("Content:", document.page_content)
-        print("-" * 60)
+        # Store only successful, single-intent answers
+        if query_embedding is not None:
+            semantic_cache.store_response(
+                query,
+                query_embedding,
+                answer
+            )
 
-    
+    print("\n========== QUESTION ==========")
+    print(query)
+
+    print("\n========== CACHE STATUS ==========")
+    print("Cache MISS")
 
     if retrieved_results:
 
-        prompt = build_prompt(query, retrieved_results)
-
-        print("\n--- DEBUG: FINAL PROMPT ---")
-        print(prompt)
-
-        print("Prompt type:", type(prompt))
-
-        print("Prompt is None:", prompt is None)
-
-        if not prompt:
-            print("Error: Prompt is empty. Skipping Groq API call.")
-            return
-
-        print("\nGenerating answer using Groq...")
-
-        answer = generate_answer(prompt)
-
-        print("\nRAG Answer:\n")
-        print(answer)
-
-        # 1. Display the question
-        print("\n========== QUESTION ==========")
-        print(query)
-
-        # 2. Display retrieved contexts
         print("\n========== RETRIEVED CONTEXTS ==========")
 
-        for index, (document, distance) in enumerate(retrieved_results, start=1):
+        for index, (document, distance) in enumerate(
+            retrieved_results, start=1
+        ):
             print(f"\nContext {index}")
-            print("Source:", Path(document.metadata.get("source", "Unknown")).name)
+            print(
+                "Source:",
+                Path(document.metadata.get("source", "Unknown")).name
+            )
             print("Distance:", round(distance, 4))
             print("Content:", document.page_content)
 
-        # 3. Display generated answer
-        print("\n========== GENERATED ANSWER ==========")
-        print(answer)
+    print("\n========== ANSWER ==========")
+    print(answer)
 
 
 if __name__ == "__main__":
@@ -2097,5 +2193,1026 @@ Now, add this reusable function at the bottom, above that if __name__ block:
 
 def get_query_embedding(query):
     return model.encode(query)
+
+"""
+r"""
+Thanks. Your Project 37 structure is clear. We can integrate semantic caching without changing generate_answer() or initialize_vector_store().
+
+The best place to integrate it is inside run_rag_query():
+- Check the semantic cache first.
+- If there's a valid cache hit, return the cached answer without retrieval or Groq.
+- If there's a cache miss, execute your existing RAG pipeline.
+- Store the newly generated answer in the semantic cache.
+Before modifying Project 37, let's make Project 43 reusable.
+Project 44 — Step 1: Prepare the semantic cache module
+Open:
+
+04_python_engineering/43_semantic_caching.py
+
+We need to prevent its experimental code and main() from executing when another Python file imports it.
+
+At the bottom, you currently have:
+if __name__ == "__main__":    main()
+That's already correct. Keep it.
+
+Now, add this reusable function at the bottom, above that if __name__ block:
+def get_query_embedding(query):    
+    return model.encode(query)
+This lets Project 37 generate query embeddings using the same model.
+
+One important detail: Your semantic cache currently stores answers based on query similarity alone. We'll add knowledge-base version checking before relying on cache hits in the integrated pipeline.
+
+For now, just add get_query_embedding() and tell me when done.
+"""
+
+r"""
+
+88888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888
+imported module 43_semantic_caching.py successfully. We can now use semantic_cache.get_query_embedding() in Project 37.
+
+Step 2B — Initialise the semantic cache
+We need to initialise the SQLite cache once when Project 37 starts, rather than every time a user submits a question.
+
+Please share the complete main() function from 37_langchain_rag_pipeline.py.
+
+I'll show you exactly where to add semantic_cache.initialize_cache() before we modify run_rag_query().
+"""
+
+"""
+semantic_cache.initialize_cache() is now called once at the start of main(), before any user input. 
+This ensures the cache is ready for queries without reinitialising it for every question. i.e.
+
+Why initialise it here?
+- It creates the SQLite table if it doesn't exist.
+- It checks whether the required created_at column exists.
+- It runs only once when the application starts, not for every query.
+Make this change and confirm when done.
+
+"""
+
+"""
+
+Great. Now let's integrate the actual cache lookup.
+Step 2C — Modify run_rag_query()
+Replace your existing run_rag_query() function with this version:
+"""
+
+r"""
+Understand the new flow
+User submits a question
+Generate query embedding
+
+Search semantic cache
+Cache HIT
+Return cached answer
+No retrieval or Groq call
+
+
+Cache MISS
+Retrieve → Generate → Store
+Groq called if relevant documents exist
+
+
+
+
+Important: We are deliberately not caching the abstention response when retrieval finds no relevant documents.
+
+Make this change, but don't run the program yet. We need to update main() to use this new function instead of 
+calling retrieval and generation directly.
+
+
+"""
+
+r"""
+Now we need to make main() call the new run_rag_query() function. Otherwise, the semantic cache integration won't be used.
+Step 2D — Update main()
+Find this section in main():
+# Ask a question
+# query = input("\nEnter your question: ")
+
+
+
+Replace everything from that line to the end of main() (but keep the if __name__ == "__main__": block) 
+
+What changed?
+Previously, main() directly called retrieval, prompt construction and Groq generation.
+
+Now, main() delegates all of that to run_rag_query(), which first checks the semantic cache.
+
+Don't run it yet. Make the change and confirm when done.
+"""
+
+r"""
+Initializing semantic cache...
+created_at column already exists.
+Loading documents...
+Total loaded documents: 4
+
+Splitting documents...
+Total chunks: 9
+
+Loading embedding model...
+Loading weights: 100%|████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 2145.85it/s]
+
+Storing chunks in ChromaDB...
+Total records in ChromaDB: 9
+
+Enter your question: What is the password rotation frequency? And tell about maternity leave rules .
+Closest cached query: How often should employees change their passwords?
+Similarity: 0.5514
+Semantic Cache HIT
+
+Returning answer from semantic cache.
+
+========== QUESTION ==========
+What is the password rotation frequency? And tell about maternity leave rules .
+
+========== CACHE STATUS ==========
+Cache HIT
+
+========== ANSWER ==========
+Employees should change their passwords every 90 days.
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> 
+"""
+
+"""
+integrated semantic cache is working, and importantly, no Groq API call was made in this test.
+
+Let's examine what happened.
+1. Cache HIT confirmed
+Semantic Cache HIT
+Item	Result
+Closest cached question	How often should employees change their passwords?
+Similarity	0.5514
+Threshold	0.55
+Result	HIT
+
+The similarity crossed the threshold by just 0.0014, so the cached answer was returned.
+2. An important problem we discovered
+Your submitted question was:
+What is the password rotation frequency? And tell about maternity leave rules.
+
+But the returned answer only addresses password rotation.
+
+This exposes a potential weakness in semantic caching: a question can contain multiple requests, but the cache may match it to an answer covering only one of them.
+
+In a real RAG application, this could produce incomplete or misleading answers.
+
+We should address this before considering Project 44 complete.
+3. Another observation
+Your execution still loads:
+- SentenceTransformer model for semantic caching.
+- Documents from disk.
+- HuggingFace embedding model.
+- ChromaDB vector store.
+Even though the cache returned an answer without retrieval or Groq generation.
+
+We'll optimise this later.
+4. Next step — Test a genuine cache miss without Groq
+I suggest we first test the cache's behaviour without consuming another API call.
+
+We can temporarily use a similarity threshold of 0.99 in the cache lookup. This should force the existing password question to become a MISS.
+
+However, we'll need to prevent the pipeline from proceeding to Groq during this test.
+
+Would you like to proceed with this zero-Groq testing approach?
+"""
+
+"""
+your previous test demonstrated that a compound question can incorrectly receive a cached answer that addresses only part of the question.
+Step 4 — Prevent unsafe cache matches
+For now, we'll introduce a simple safeguard: only use semantic caching for single-intent questions.
+
+We'll keep the implementation straightforward and test it before adding more sophisticated techniques.
+
+In 37_langchain_rag_pipeline.py, find this line inside run_rag_query():
+"""
+
+r"""
+Cache MISS verified
+
+
+Your output confirms that the cache-miss branch works exactly as expected:
+Check	Result
+Similarity	0.572
+Threshold	0.99
+Cache result	MISS
+Test-mode interception	Successful
+Document retrieval	Not executed
+Groq API call	Not executed
+
+We have now verified both paths:
+- Cache HIT: Returns the stored answer without retrieval or Groq.
+- Cache MISS: Proceeds towards the RAG pipeline.
+Step 5 — Prepare the actual Groq integration test
+Before proceeding, make three changes:
+1. Remove the temporary TEST MODE print and return block.
+2. Restore the similarity threshold to 0.55 by removing the explicit similarity_threshold=0.99 argument.
+3. Keep the compound-question safeguard and conditional cache storage.
+Don't run the program yet.
+
+Once done, we'll perform one controlled Groq test using a question from your HR documents, store its answer, and then test a paraphrased question to verify that the second request avoids Groq.
+
+This should require just one new Groq generation call, assuming retrieval finds relevant documents.
+"""
+
+
+r"""
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> uv run python 04_python_engineering/37_langchain_rag_pipeline.py
+C:\Users\sagar\Documents\advanced-python-learning\04_python_engineering\37_langchain_rag_pipeline.py:10: DeprecationWarning: `langchain-community` is being sunset and is no longer actively maintained. See https://github.com/langchain-ai/langchain-community/issues/674 for details and migration guidance toward standalone integration packages.
+  from langchain_community.document_loaders import PyPDFLoader, TextLoader
+Loading weights: 100%|████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 1878.55it/s]
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Initializing semantic cache...
+created_at column already exists.
+Loading documents...
+Total loaded documents: 4
+
+Splitting documents...
+Total chunks: 9
+
+Loading embedding model...
+Loading weights: 100%|████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 2299.09it/s]
+
+Storing chunks in ChromaDB...
+Total records in ChromaDB: 9
+
+Enter your question: How many days can employees work remotely?
+Closest cached query: How often should employees change their passwords?
+Similarity: 0.4213
+Semantic Cache MISS
+
+Semantic cache miss. Running RAG pipeline...
+
+--- Retrieval Debug ---
+Source: company_manual.pdf
+Distance: 0.3566
+Source: apextech_company_manual.pdf
+Distance: 0.3991
+Source: apextech_company_manual.pdf
+Distance: 0.4915
+Retrieval time: 0.023770 seconds
+Context preparation time: 0.000042 seconds
+LLM generation time: 1.019203 seconds
+New response stored in semantic cache.
+
+========== QUESTION ==========
+How many days can employees work remotely?
+
+========== CACHE STATUS ==========
+Cache MISS
+
+========== RETRIEVED CONTEXTS ==========
+
+Context 1
+Source: company_manual.pdf
+Distance: 0.3566
+Content: ApexTech Solutions — Employee Handbook & IT Security Policy 
+1. Working Hours: Standard office hours are Monday through Friday, 9:30 AM 
+to 6:30 PM IST, with a 45-minute lunch break. 
+2. Remote Work Policy: Full-time employees are permitted up to two remote 
+workdays per week with prior manager approval. 
+3. Annual Leave: Each employee receives 24 days of paid annual leave and 10 
+days of sick leave per calendar year. 
+4. Leave Requests: All planned leave exceeding two consecutive days must be 
+submitted on the HR portal at least seven days in advance. 
+5. Password Security: Company accounts require passwords of at least 12 
+characters, updated every 90 days with multi-factor authentication enabled. 
+6. Data Confidentiality: Proprietary source code, client records, and internal
+
+Context 2
+Source: apextech_company_manual.pdf
+Distance: 0.3991
+Content: members are expected to be reachable on Slack and company email for team syncs and client
+calls.
+2. Remote Work Policy
+Full-time employees are permitted up to two remote workdays per week with prior manager
+approval recorded on the HR portal. While working remotely, employees must maintain a reliable
+high-speed internet connection, join video meetings from a quiet workspace, and adhere to
+standard working hours.
+3. Annual Leave
+Each full-time employee receives 24 days of paid annual leave and 10 days of paid sick leave per
+calendar year, accrued on a monthly basis. Unused annual leave of up to 10 days may be carried
+forward into the first quarter of the following calendar year, after which unutilized carry-forward
+days lapse automatically.
+4. Leave Requests
+All planned leave exceeding two consecutive working days must be submitted on the HR portal at
+least seven calendar days in advance so project handovers can be scheduled. For unplanned sick
+
+Context 3
+Source: apextech_company_manual.pdf
+Distance: 0.4915
+Content: days lapse automatically.
+4. Leave Requests
+All planned leave exceeding two consecutive working days must be submitted on the HR portal at
+least seven calendar days in advance so project handovers can be scheduled. For unplanned sick
+leave, employees must notify their reporting manager before 10:00 AM IST on the day of absence
+and submit a medical certificate for absences lasting three or more consecutive days.
+5. Password Security
+All company email, cloud, and internal tool accounts require strong passwords of at least 12
+characters containing uppercase letters, lowercase letters, numbers, and special symbols.
+Passwords must be rotated every 90 days, and hardware or authenticator-app multi-factor
+authentication (MFA) must remain enabled on every corporate account at all times.
+Page 1 of 2
+
+========== ANSWER ==========
+**Answer:** Employees may work remotely up to **two days per week** (with prior manager approval).
+
+**Sources**  
+
+- *company_manual.pdf* – “Full-time employees are permitted up to two remote workdays per week with prior manager approval.”  
+- *apextech_company_manual.pdf* – “Full-time employees are permitted up to two remote workdays per week with prior manager approval recorded on the HR portal.”  
+
+Both sources provide the same information, and there are no conflicting statements.
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning>
+"""
+
+r"""
+Excellent! This is a successful end-to-end test of the integrated RAG pipeline.
+
+RAG + Semantic Cache integration working
+
+Let's examine the results.
+
+## **1. First request — Cache MISS**
+
+| Evaluation       | Result     |
+| ---------------- | ---------- |
+| Cache similarity | 0.4213     |
+| Threshold        | 0.55       |
+| Cache status     | MISS       |
+| Retrieval        | 3 chunks   |
+| Groq generation  | Successful |
+| Cache storage    | Successful |
+
+The generated answer correctly includes:
+
+- Two remote workdays per week.
+- Prior manager approval.
+
+Both expected keywords are present.
+
+## **2. Retrieval quality**
+
+One interesting observation:
+
+Your top result was `company_manual.pdf`, not `apextech_company_manual.pdf`.
+
+However, both documents contain the same remote-work policy. The other two retrieved chunks came from `apextech_company_manual.pdf`.
+
+This is a useful evaluation finding: retrieval found the correct information, but the ranking was not identical to the expected source ranking.
+
+The generated answer correctly cited both documents.
+
+## **3. Now test the actual semantic cache HIT**
+
+We have already stored this question and answer:
+
+**Original question:**
+
+> How many days can employees work remotely?
+
+Let's test a paraphrase:
+
+**Enter this question:**
+
+What is the maximum number of days per week an employee can work from home?
+
+Expected: Semantic Cache HIT, with no retrieval and no Groq generation.
+
+&#x20;Copy test question
+
+Run Project 37 again and share the output.
+
+**Important:** We expect the answer to be returned from the cache. If it produces a MISS, don't worry; we'll inspect the similarity score and tune the threshold based on evidence rather than arbitrarily lowering it.
+
+This next test should not consume a Groq API call if the cache matches.
+"""
+
+r"""
+C:\Users\sagar\Documents\advanced-python-learning\04_python_engineering\37_langchain_rag_pipeline.py:10: DeprecationWarning: `langchain-community` is being sunset and is no longer actively maintained. See https://github.com/langchain-ai/langchain-community/issues/674 for details and migration guidance toward standalone integration packages.
+  from langchain_community.document_loaders import PyPDFLoader, TextLoader
+Loading weights: 100%|████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 1661.33it/s]
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Initializing semantic cache...
+created_at column already exists.
+Loading documents...
+Total loaded documents: 4
+
+Splitting documents...
+Total chunks: 9
+
+Loading embedding model...
+Loading weights: 100%|████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 2341.00it/s]
+
+Storing chunks in ChromaDB...
+Total records in ChromaDB: 9
+
+Enter your question: What is the maximum number of days per week an employee can work from home?
+Closest cached query: How many days can employees work remotely?
+Similarity: 0.7484
+Semantic Cache HIT
+
+Returning answer from semantic cache.
+
+========== QUESTION ==========
+What is the maximum number of days per week an employee can work from home?
+
+========== CACHE STATUS ==========
+Cache HIT
+
+========== ANSWER ==========
+**Answer:** Employees may work remotely up to **two days per week** (with prior manager approval).
+
+**Sources**  
+
+- *company_manual.pdf* – “Full-time employees are permitted up to two remote workdays per week with prior manager approval.”  
+- *apextech_company_manual.pdf* – “Full-time employees are permitted up to two remote workdays per week with prior manager approval recorded on the HR portal.”  
+
+Both sources provide the same information, and there are no conflicting statements.
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> 
+"""
+
+r"""
+Excellent! 
+Semantic Cache HIT verified
+
+This is the result we wanted.
+1. Test results
+Metric	Result
+Original question	How many days can employees work remotely?
+Paraphrased question	What is the maximum number of days per week an employee can work from home?
+Cosine similarity	0.7484
+Similarity threshold	0.55
+Cache result	HIT
+
+The paraphrased question successfully matched the original cached question.
+2. What did we save?
+First request
+Cache MISS
+
+1. Generate query embedding
+2. Search semantic cache
+3. Retrieve documents from ChromaDB
+4. Call Groq to generate answer
+5. Store answer in SQLite
+
+Second request
+Cache HIT
+
+1. Generate query embedding
+2. Find matching cached question
+3. Return cached answer
+No document retrieval. No Groq API call.
+
+3. One important optimisation remains
+Notice that even on a cache HIT, your application still:
+- Loads all documents.
+- Splits them into chunks.
+- Loads the HuggingFace embedding model for ChromaDB.
+- Creates the vector store.
+This is unnecessary work on a cache HIT.
+
+We should address this next by restructuring the startup sequence so that the application checks the semantic cache before initialising ChromaDB.
+4. Project 44 progress
+Component	Status
+SQLite semantic cache	Done
+Embedding similarity matching	Done
+Cache TTL	Done
+RAG integration	Done
+Cache MISS test	Passed
+Cache HIT test	Passed
+Startup optimisation	Pending
+Knowledge-base versioning / invalidation	Pending
+
+Next, let's optimise startup. We'll do it carefully, without changing the working cache logic or consuming any Groq calls.
+"""
+
+r"""
+Let's proceed with Project 44 — Step 6: Optimise startup on a semantic cache HIT.
+
+Currently, your main() initialises ChromaDB before asking the question. We want to change the sequence:
+1. Initialise semantic cache.
+2. Accept the user's question.
+3. Check semantic cache.
+4. If HIT, return the cached answer immediately.
+5. If MISS, initialise ChromaDB and continue with normal RAG.
+Step 6A — Inspect your current main()
+Before changing anything, please share your complete current main() function from 37_langchain_rag_pipeline.py.
+
+I'll restructure it while preserving your existing debug output and answer display. 
+We'll make this change without consuming any Groq API calls.
+
+"""
+
+r"""
+Your current main() is clear. We'll make one important structural change: move ChromaDB initialisation until after the semantic cache lookup.
+
+There is no need to change run_rag_query().
+Step 6A — Update main()
+Replace your existing main() with this version:
+"""
+
+"""
+What is different?
+Operation	Previous sequence	New sequence
+Initialise semantic cache	First	First
+Ask question	After ChromaDB	Second
+Check semantic cache	Inside run_rag_query()	Before ChromaDB
+Cache HIT	ChromaDB already loaded	Return immediately
+Cache MISS	Run RAG	Initialise ChromaDB and run RAG
+
+One important detail: We now perform the cache lookup directly inside main() and deliberately don't 
+call run_rag_query() afterwards. This prevents a duplicate cache lookup.
+Step 6B — Test without Groq
+Make the change, then run Project 37 with the same paraphrased question:
+What is the maximum number of days per week an employee can work from home?
+
+
+Expected on a cache HIT:
+- Semantic cache initialised.
+- Cache HIT.
+- Cached answer displayed.
+- No document loading.
+- No ChromaDB initialisation.
+- No Groq call.
+Share the output before we proceed.
+"""
+
+"""
+Semantic cache and ChromaDB are two completely separate databases in your project—semantic cache is your lightweight SQLite database (cache.db), while ChromaDB is your heavy document vector store (chroma_db).
+The "New sequence" fixes a major performance waste in your previous script by checking the fast SQLite semantic cache before loading the slow ChromaDB document pipeline.
+
+1. Semantic Cache vs. ChromaDB (Two Different Systems)
+
+
+Component	Storage Engine	What It Stores	Speed to Start
+Semantic Cache	SQLite (43_semantic_caching.py)	Past questions + final LLM answers	Instant (~0.01 seconds)
+ChromaDB	Chroma Vector Store (chroma_db/)	Split PDF/TXT document chunks	Slow (loads PDFs, splits chunks, loads embedding model, indexes vectors)
+
+
+2. Why the Previous Sequence Was Wasteful
+
+Look back at your terminal output from earlier:
+1. First, your script ran initialize_vector_store()—loading 4 documents, splitting 9 chunks, loading HuggingFaceEmbeddings, and writing to ChromaDB.
+2. Only after doing all that heavy work did it ask: Enter your question: and check the semantic cache.
+3. Even on a Cache HIT, you still paid the startup time and memory cost of loading ChromaDB, even though ChromaDB wasn't used at all!
+
+3. What Happens in the New Sequence
+
+In the New sequence, your script delays loading ChromaDB until it is actually needed ("lazy initialization"):
+1. Initialize Semantic Cache (SQLite): Connects to your tiny SQLite database instantly.
+2. Ask Question: Prompts the user immediately (Enter your question:).
+3. Check Semantic Cache (Before ChromaDB):
+	• On a Cache HIT: It finds the saved answer in SQLite and returns immediately. ChromaDB is never loaded or initialized, saving time and memory!
+	• On a Cache MISS: Since no cached answer exists, now your script runs initialize_vector_store() (loading PDFs, splitting chunks, and initializing ChromaDB), retrieves the relevant chunks, calls Groq to generate the answer, and saves the new answer into SQLite for future requests.
+
+"""
+
+r"""
+
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> uv run python 04_python_engineering/37_langchain_rag_pipeline.py
+C:\Users\sagar\Documents\advanced-python-learning\04_python_engineering\37_langchain_rag_pipeline.py:10: DeprecationWarning: `langchain-community` is being sunset and is no longer actively maintained. See https://github.com/langchain-ai/langchain-community/issues/674 for details and migration guidance toward standalone integration packages.
+  from langchain_community.document_loaders import PyPDFLoader, TextLoader
+Loading weights: 100%|████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 1980.75it/s]
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Initializing semantic cache...
+created_at column already exists.
+
+Enter your question: What is the maximum number of days per week an employee can work from home?
+Closest cached query: How many days can employees work remotely?
+Similarity: 0.7484
+Semantic Cache HIT
+
+========== QUESTION ==========
+What is the maximum number of days per week an employee can work from home?
+
+========== CACHE STATUS ==========
+Cache HIT
+
+========== ANSWER ==========
+**Answer:** Employees may work remotely up to **two days per week** (with prior manager approval).
+
+**Sources**  
+
+- *company_manual.pdf* – “Full-time employees are permitted up to two remote workdays per week with prior manager approval.”  
+- *apextech_company_manual.pdf* – “Full-time employees are permitted up to two remote workdays per week with prior manager approval recorded on the HR portal.”  
+
+Both sources provide the same information, and there are no conflicting statements.
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> 
+"""
+
+r"""
+We've achieved the startup optimisation we wanted.
+Startup optimisation verified
+Before vs. after
+Operation on cache HIT	Earlier	Now
+Load documents	Yes	Skipped
+Split documents	Yes	Skipped
+Load Chroma embeddings	Yes	Skipped
+Initialise ChromaDB	Yes	Skipped
+Semantic cache lookup	Yes	Yes
+Groq generation	No	No
+The output confirms that execution returned immediately after the cache lookup.
+One remaining optimisation
+Notice these messages still appear before main() starts:
+Loading weights: 100% ...
+Warning: You are sending unauthenticated requests to the HF Hub.
+That's because Project 43 loads the SentenceTransformer model globally when imported:
+model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+We can later use lazy loading so the model is loaded only when needed. This will improve startup further.
+Step 7 — Knowledge-base versioning and cache invalidation
+This is an important production concern.
+
+Imagine:
+- Today, the policy says remote work is allowed two days per week.
+- Tomorrow, HR changes it to three days.
+- The old answer remains in the semantic cache.
+Even though the cache entry hasn't expired after seven days, it is now incorrect.
+
+We need a mechanism to prevent outdated cached answers from being returned after source documents change.
+
+My recommendation is to implement automatic knowledge-base versioning using document hashes, rather than relying on manually changing a version number.
+
+We'll do this one step at a time, without making any Groq calls.
+
+First, are you ready to implement automatic cache invalidation when any source document changes?
+"""
+
+r"""
+We'll implement automatic cache invalidation using document hashes.
+
+The approach: whenever the application starts, it will calculate a fingerprint of all .pdf and .txt files in your documents folder. If a file is added, removed, renamed, or modified, the fingerprint changes and the old semantic cache is cleared.
+
+This check will happen before the cache lookup, so we won't need to load PDFs, split documents, initialise ChromaDB, or call Groq just to detect a document change.
+
+We'll do this in small steps.### Step 7.1 — Prepare SQLite to store the knowledge-base version
+
+First, we'll modify 43_semantic_caching.py. We'll create a small metadata table to remember the last-known document fingerprint.
+
+Inside initialize_cache(), add this SQL statement after the existing semantic_cache table creation:
+"""
+
+"""
+This creates a separate table:
+key	value
+knowledge_base_version	Fingerprint of the documents
+Don't change anything else yet.
+
+Run Project 43 once (or simply import it through your existing Project 37 workflow) and confirm that there are no errors. 
+Then share the result, and we'll add the version-checking functions.
+
+"""
+r"""
+
+def get_knowledge_base_version():
+
+detect?
+Document change	Detected?
+Edit an existing PDF	Yes
+Edit a TXT file	Yes
+Add a new document	Yes
+Delete a document	Yes
+Rename a document	Yes
+No changes	No new version
+
+The function reads the source files as bytes. It does not extract PDF text, split documents, or generate embeddings.
+
+For now, just add and save this function. Don't run the application yet. Next, we'll connect it to main() so version checking happens before the semantic-cache lookup.
+
+
+"""
+
+r"""
+AFter adding get_knowledge_base_version(), 
+
+let's connect the two functions.
+Step 7.4 — Update main() in Project 37
+In 37_langchain_rag_pipeline.py, find the beginning of main():
+
+
+def main():
+
+    print("Initializing semantic cache...")
+    semantic_cache.initialize_cache()
+
+    # Ask the question first
+"""
+
+r"""
+
+What happens now?
+1. Initialise the SQLite cache.
+2. Calculate the fingerprint of the source documents.
+3. Compare it with the previously stored fingerprint.
+4. Clear the semantic cache if the documents have changed.
+5. Continue with the normal question and cache lookup.
+The version check does not call Groq.
+
+Save the file and tell me when done. We'll then test the three scenarios: first-time version recording, unchanged documents, and modified documents.
+
+
+"""
+
+r"""
+Great. Now let's test the integration. We'll start with a normal run, without changing any documents.
+
+### **Step 7.5 — Test the initial version recording**
+
+Run Project 37:
+
+```
+uv run python 04_python_engineering/37_langchain_rag_pipeline.py
+```
+
+At startup, you should see:
+
+```
+Initializing semantic cache...
+
+Checking knowledge-base version...
+Initial knowledge-base version recorded.
+```
+
+Then enter this question:
+
+```
+What is the maximum number of days per week an employee can work from home?
+```
+
+**Important:** Since your existing cache may contain this answer, the application should retain it on this first version-recording run. It should ideally return a cache HIT without calling Groq.
+
+Share the complete terminal output. We'll verify this before testing document modifications.
+
+"""
+
+r"""
+
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> uv run python 04_python_engineering/37_langchain_rag_pipeline.py
+C:\Users\sagar\Documents\advanced-python-learning\04_python_engineering\37_langchain_rag_pipeline.py:10: DeprecationWarning: `langchain-community` is being sunset and is no longer actively maintained. See https://github.com/langchain-ai/langchain-community/issues/674 for details and migration guidance toward standalone integration packages.
+  from langchain_community.document_loaders import PyPDFLoader, TextLoader
+Loading weights: 100%|████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 1084.24it/s]
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Initializing semantic cache...
+created_at column already exists.
+
+Checking knowledge-base version...
+Initial knowledge-base version recorded.
+
+Enter your question: What is the maximum number of days per week an employee can work from home?
+Closest cached query: How many days can employees work remotely?
+Similarity: 0.7484
+Semantic Cache HIT
+
+========== QUESTION ==========
+What is the maximum number of days per week an employee can work from home?
+
+========== CACHE STATUS ==========
+Cache HIT
+
+========== ANSWER ==========
+**Answer:** Employees may work remotely up to **two days per week** (with prior manager approval).
+
+**Sources**  
+
+- *company_manual.pdf* – “Full-time employees are permitted up to two remote workdays per week with prior manager approval.”  
+- *apextech_company_manual.pdf* – “Full-time employees are permitted up to two remote workdays per week with prior manager approval recorded on the HR portal.”  
+
+Both sources provide the same information, and there are no conflicting statements.
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> 
+"""
+
+r"""
+Excellent! Step 7.5 passed. Your output confirms that the versioning integration is working as intended.
+
+Let's interpret the important results:
+1. Initial version recorded: The document fingerprint was stored in cache_metadata.
+2. Existing cache preserved: The previous remote-work answer was not deleted.
+3. Semantic cache HIT: Similarity was 0.7484, above your 0.55 threshold.
+4. No RAG pipeline initialisation: No document loading, splitting, ChromaDB creation, retrieval, or Groq generation occurred.
+The warnings are unrelated to this change:
+- langchain-community deprecation warning: informational.
+- Hugging Face unauthenticated warning: informational; model loading succeeded.
+Step 7.6 — Test unchanged documents
+Run the same command again:
+uv run python 04_python_engineering/37_langchain_rag_pipeline.py
+Enter the same question:
+What is the maximum number of days per week an employee can work from home?
+This time, the version check should display:
+Knowledge base unchanged. Existing cache retained.
+You should again get a semantic cache HIT.
+
+Share the output. After that, we'll modify a document temporarily and verify that the cache is automatically invalidated.
+
+"""
+
+r"""
+
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> uv run python 04_python_engineering/37_langchain_rag_pipeline.py
+C:\Users\sagar\Documents\advanced-python-learning\04_python_engineering\37_langchain_rag_pipeline.py:10: DeprecationWarning: `langchain-community` is being sunset and is no longer actively maintained. See https://github.com/langchain-ai/langchain-community/issues/674 for details and migration guidance toward standalone integration packages.
+  from langchain_community.document_loaders import PyPDFLoader, TextLoader
+Loading weights: 100%|████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 5421.17it/s]
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Initializing semantic cache...
+created_at column already exists.
+
+Checking knowledge-base version...
+Knowledge base unchanged. Existing cache retained.
+
+Enter your question: What is the maximum number of days per week an employee can work from home?
+Closest cached query: How many days can employees work remotely?
+Similarity: 0.7484
+Semantic Cache HIT
+
+========== QUESTION ==========
+What is the maximum number of days per week an employee can work from home?
+
+========== CACHE STATUS ==========
+Cache HIT
+
+========== ANSWER ==========
+**Answer:** Employees may work remotely up to **two days per week** (with prior manager approval).
+
+**Sources**  
+
+- *company_manual.pdf* – “Full-time employees are permitted up to two remote workdays per week with prior manager approval.”  
+- *apextech_company_manual.pdf* – “Full-time employees are permitted up to two remote workdays per week with prior manager approval recorded on the HR portal.”  
+
+Both sources provide the same information, and there are no conflicting statements.
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> 
+"""
+
+r"""
+Excellent! Step 7.6 passed.
+
+Your second run confirms that:
+- The document fingerprint is identical to the previously stored version.
+- The existing cache remains intact.
+- The semantic cache returns a HIT at similarity 0.7484.
+- No Groq call or document retrieval is needed.
+Step 7.7 — Test automatic cache invalidation
+Now we'll deliberately modify a source document to simulate a policy update.
+1. Open employee_policy.txt inside your documents folder.
+2. Add this temporary line at the end:
+TEST UPDATE: This line is added to verify automatic cache invalidation.
+3. Save the file.
+4. Run Project 37 again:
+uv run python 04_python_engineering/37_langchain_rag_pipeline.py
+Enter the same remote-work question.
+Expected result
+You should see:
+Knowledge base changed!
+Old semantic cache cleared.
+Then the application should report a semantic cache MISS.
+
+Important: A cache MISS will proceed to document loading and retrieval. If relevant documents are found, it will call Groq and consume API usage. That's expected for this test.
+
+Share the output. We'll verify invalidation and then restore the temporary document change.
+
+"""
+
+r"""
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> uv run python 04_python_engineering/37_langchain_rag_pipeline.py
+C:\Users\sagar\Documents\advanced-python-learning\04_python_engineering\37_langchain_rag_pipeline.py:10: DeprecationWarning: `langchain-community` is being sunset and is no longer actively maintained. See https://github.com/langchain-ai/langchain-community/issues/674 for details and migration guidance toward standalone integration packages.
+  from langchain_community.document_loaders import PyPDFLoader, TextLoader
+Loading weights: 100%|████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 1872.69it/s]
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Initializing semantic cache...
+created_at column already exists.
+
+Checking knowledge-base version...
+Knowledge base changed!
+Old semantic cache cleared.
+
+Enter your question: What is the maximum number of days per week an employee can work from home?
+Cache is empty.
+
+Semantic cache miss. Initializing RAG pipeline...
+Total loaded documents: 4
+
+Splitting documents...
+Total chunks: 9
+
+Loading embedding model...
+Loading weights: 100%|████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 2525.97it/s]
+
+Storing chunks in ChromaDB...
+Total records in ChromaDB: 10
+
+--- Retrieval Debug ---
+Source: company_manual.pdf
+Distance: 0.4337
+Source: apextech_company_manual.pdf
+Distance: 0.4859
+Source: apextech_company_manual.pdf
+Distance: 0.5442
+Retrieval time: 0.014693 seconds
+Context preparation time: 0.000053 seconds
+LLM generation time: 1.184955 seconds
+New response stored in semantic cache.
+
+========== QUESTION ==========
+What is the maximum number of days per week an employee can work from home?
+
+========== CACHE STATUS ==========
+Cache MISS
+
+========== RETRIEVED CONTEXTS ==========
+
+Context 1
+Source: company_manual.pdf
+Distance: 0.4337
+Content: ApexTech Solutions — Employee Handbook & IT Security Policy 
+1. Working Hours: Standard office hours are Monday through Friday, 9:30 AM 
+to 6:30 PM IST, with a 45-minute lunch break. 
+2. Remote Work Policy: Full-time employees are permitted up to two remote 
+workdays per week with prior manager approval. 
+3. Annual Leave: Each employee receives 24 days of paid annual leave and 10 
+days of sick leave per calendar year. 
+4. Leave Requests: All planned leave exceeding two consecutive days must be 
+submitted on the HR portal at least seven days in advance. 
+5. Password Security: Company accounts require passwords of at least 12 
+characters, updated every 90 days with multi-factor authentication enabled. 
+6. Data Confidentiality: Proprietary source code, client records, and internal
+
+Context 2
+Source: apextech_company_manual.pdf
+Distance: 0.4859
+Content: members are expected to be reachable on Slack and company email for team syncs and client
+calls.
+2. Remote Work Policy
+Full-time employees are permitted up to two remote workdays per week with prior manager
+approval recorded on the HR portal. While working remotely, employees must maintain a reliable
+high-speed internet connection, join video meetings from a quiet workspace, and adhere to
+standard working hours.
+3. Annual Leave
+Each full-time employee receives 24 days of paid annual leave and 10 days of paid sick leave per
+calendar year, accrued on a monthly basis. Unused annual leave of up to 10 days may be carried
+forward into the first quarter of the following calendar year, after which unutilized carry-forward
+days lapse automatically.
+4. Leave Requests
+All planned leave exceeding two consecutive working days must be submitted on the HR portal at
+least seven calendar days in advance so project handovers can be scheduled. For unplanned sick
+
+Context 3
+Source: apextech_company_manual.pdf
+Distance: 0.5442
+Content: days lapse automatically.
+4. Leave Requests
+All planned leave exceeding two consecutive working days must be submitted on the HR portal at
+least seven calendar days in advance so project handovers can be scheduled. For unplanned sick
+leave, employees must notify their reporting manager before 10:00 AM IST on the day of absence
+and submit a medical certificate for absences lasting three or more consecutive days.
+5. Password Security
+All company email, cloud, and internal tool accounts require strong passwords of at least 12
+characters containing uppercase letters, lowercase letters, numbers, and special symbols.
+Passwords must be rotated every 90 days, and hardware or authenticator-app multi-factor
+authentication (MFA) must remain enabled on every corporate account at all times.
+Page 1 of 2
+
+========== ANSWER ==========
+**Answer**
+
+The maximum number of days per week an employee can work from home is **two remote workdays**.
+
+**Sources**
+
+| Source | Relevant excerpt |
+|--------|------------------|
+| **company_manual.pdf** | “Remote Work Policy: Full-time employees are permitted up to **two remote workdays per week** with prior manager approval.” |
+| **apextech_company_manual.pdf** (Remote Work Policy section) | “Full-time employees are permitted **up to two remote workdays per week** with prior manager approval recorded on the HR portal.” |
+
+Both sources provide the same information, so there is no conflict.
+(advanced-python-learning) PS C:\Users\sagar\Documents\advanced-python-learning> 
+
+"""
+
+r"""
+Excellent! Step 7.7 passed. Automatic cache invalidation is working correctly.
+
+Your output confirms the complete sequence:
+Check	Result
+Document modification detected	Passed
+Old semantic cache cleared	Passed
+Cache MISS triggered	Passed
+RAG pipeline executed	Passed
+Relevant documents retrieved	Passed
+Groq generated a fresh answer	Passed
+New answer stored in cache	Passed
+The retrieval distances are all below your 0.70 threshold, and both policy documents support the two-day remote-work limit.
+One important observation
+Your ChromaDB collection reports 10 records, although the current document split produced 9 chunks.
+
+This is worth investigating later: Chroma.from_documents() with deterministic IDs can leave old records in a persistent collection when the current document set changes. Cache invalidation and vector-store synchronisation are two separate concerns.
+Step 7.8 — Restore your test document
+Before proceeding:
+1. Open employee_policy.txt.
+2. Remove the temporary line:
+TEST UPDATE: This line is added to verify automatic cache invalidation.
+3. Save the file.
+
+This will change the knowledge-base fingerprint again. The next application run will automatically clear the semantic cache once more.
+
+Don't run the application yet. Confirm when you've restored the file. Then we'll address the ChromaDB synchronisation issue and finish this project cleanly.
 
 """
