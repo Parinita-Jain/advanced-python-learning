@@ -1,10 +1,13 @@
 import sqlite3
 import json
+import time
 
 from sentence_transformers import SentenceTransformer
 from sklearn.metrics.pairwise import cosine_similarity
 
 DB_PATH = "semantic_cache.db"
+
+CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
 
 
 def initialize_cache():
@@ -12,18 +15,98 @@ def initialize_cache():
     connection = sqlite3.connect(DB_PATH)
 
     cursor = connection.cursor()
-
+    
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS semantic_cache (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             query TEXT NOT NULL,
             embedding TEXT NOT NULL,
-            answer TEXT NOT NULL
+            answer TEXT NOT NULL,
+            created_at REAL NOT NULL
         )
     """)
+    '''
+    cursor.execute("""
+        ALTER TABLE semantic_cache
+        ADD COLUMN created_at REAL
+    """)
+    '''
+    cursor.execute("PRAGMA table_info(semantic_cache)")
+    columns = [column[1] for column in cursor.fetchall()]
+
+    if "created_at" not in columns:
+        cursor.execute("""
+            ALTER TABLE semantic_cache
+            ADD COLUMN created_at REAL
+        """)
+        print("created_at column added.")
+    else:
+        print("created_at column already exists.")
 
     connection.commit()
     connection.close()
+
+
+
+def find_similar_response(query_embedding, similarity_threshold=0.55):
+
+    connection = sqlite3.connect(DB_PATH)
+
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT query, embedding, answer, created_at
+        FROM semantic_cache
+    """)
+
+    rows = cursor.fetchall()
+
+    connection.close()
+
+    if not rows:
+        print("Cache is empty.")
+        return None
+
+    current_time = time.time()
+
+    valid_rows = [
+        row for row in rows
+        if row[3] is not None
+        and current_time - row[3] <= CACHE_TTL_SECONDS
+    ]
+
+    if not valid_rows:
+        print("All cache entries have expired.")
+        return None
+
+    cached_embeddings = [
+        json.loads(row[1])
+        for row in valid_rows
+    ]
+
+    similarities = cosine_similarity(
+        [query_embedding],
+        cached_embeddings
+    )[0]
+
+    best_index = int(similarities.argmax())
+
+    best_similarity = float(similarities[best_index])
+
+    print("Closest cached query:", valid_rows[best_index][0])
+    print("Similarity:", round(best_similarity, 4))
+
+    if best_similarity >= similarity_threshold:
+
+        print("Semantic Cache HIT")
+
+        return valid_rows[best_index][2]
+
+    print("Semantic Cache MISS")
+
+    return None
+
+
 
 def store_response(query, embedding, answer):
 
@@ -31,18 +114,40 @@ def store_response(query, embedding, answer):
 
     cursor = connection.cursor()
 
-    # Convert NumPy embedding into JSON string
     embedding_json = json.dumps(embedding.tolist())
 
+    created_at = time.time()
+
     cursor.execute("""
-        INSERT INTO semantic_cache (query, embedding, answer)
-        VALUES (?, ?, ?)
-    """, (query, embedding_json, answer))
+        SELECT id FROM semantic_cache
+        WHERE query = ?
+    """, (query,))
+
+    existing_record = cursor.fetchone()
+
+    if existing_record:
+
+        cursor.execute("""
+            UPDATE semantic_cache
+            SET embedding = ?, answer = ?, created_at = ?
+            WHERE id = ?
+        """, (embedding_json, answer, created_at, existing_record[0]))
+
+        print("Existing cache entry updated.")
+
+    else:
+
+        cursor.execute("""
+            INSERT INTO semantic_cache
+            (query, embedding, answer, created_at)
+            VALUES (?, ?, ?, ?)
+        """, (query, embedding_json, answer, created_at))
+
+        print("New response stored in semantic cache.")
 
     connection.commit()
     connection.close()
 
-    print("Response stored in semantic cache.")
 
 # Load embedding model
 model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
@@ -76,7 +181,83 @@ print("Question 1 vs Question 3:",
       round(float(similarity_13), 4))
 
 
+def main():
+
+    initialize_cache()
+
+    # Original question and its cached answer
+    original_query = "How often should employees change their passwords?"
+
+    original_answer = "Employees should change their passwords every 90 days."
+
+    # Generate embedding for the original question
+    original_embedding = model.encode(original_query)
+
+    # Store the original question and answer
+    store_response(
+        original_query,
+        original_embedding,
+        original_answer
+    )
+
+    # for aging query
+    '''
+    connection = sqlite3.connect(DB_PATH)
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        UPDATE semantic_cache
+        SET created_at = ?
+        WHERE query = ?
+    """, (time.time() - (10 * 24 * 60 * 60), original_query))
+
+    connection.commit()
+    connection.close()
+
+    #print("Test: Cache entry artificially aged by 10 days.")
+    '''
+
+    # New question with different wording
+    #new_query = "How many days of annual leave are available?"
+    new_query = "What is the password rotation frequency?"
+
+    new_embedding = model.encode(new_query)
+
+    '''
+    connection = sqlite3.connect(DB_PATH)
+    # for aging query
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        UPDATE semantic_cache
+        SET created_at = ?
+        WHERE query = ?
+    """, (time.time() - (10 * 24 * 60 * 60), original_query))
+
+    connection.commit()
+    connection.close()
+
+    print("Test: Cache entry artificially aged by 10 days.")
+    '''
+
+    # Search semantic cache
+    cached_answer = find_similar_response(new_embedding)
+
+    if cached_answer:
+        print("\nCached Answer:", cached_answer)
+    else:
+        print("\nNo suitable cached answer found.")
+        
+def get_query_embedding(query):    
+    return model.encode(query)
+
+if __name__ == "__main__":
+    main()
+
+
 r"""
+uv run python 04_python_engineering/43_semantic_caching.py
+
 What we're testing
 - Question 1 vs Question 2: Different wording, similar meaning.
 - Question 1 vs Question 3: Different wording and different meaning.
@@ -235,4 +416,641 @@ There are two conversions:
 For retrieval, we'll reverse this process using json.loads() and numpy.array().
 
 Your task: Add the function. Don't run the program yet.
+"""
+
+r"""
+One small point: model.encode([question_1]) returns an array of shape (1, 384). For storing an individual embedding, we'll use model.encode(query), which returns a one-dimensional array of shape (384,).
+
+Let's implement the next function.
+Project 43 — Step 4: Retrieve a semantically similar cached answer
+File: 04_python_engineering/43_semantic_caching.py
+
+Add this function immediately after store_response():
+"""
+
+r"""
+What this function does
+1. Reads all cached queries, embeddings and answers from SQLite.
+2. Converts stored JSON embeddings back into Python lists.
+3. Compares the new query embedding against every cached embedding.
+4. Finds the highest similarity score.
+5. Returns the cached answer if the score meets the threshold.
+Why 0.55? Your earlier paraphrase pair scored 0.572. So 0.55 is a provisional threshold for this experiment, 
+not a production recommendation. We'll test it and examine the possibility of incorrect cache hits.
+
+"""
+
+r"""
+After adding main --
+
+(advanced-python-learning) C:\Users\hp\Documents\Austria\Advanced_python_learning>uv run python 04_python_engineering/43_semantic_caching.py
+Loading weights: 100%|█████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 1689.64it/s]
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Embedding shape: (1, 384)
+
+Question 1 vs Question 2: 0.572
+Question 1 vs Question 3: 0.3462
+Response stored in semantic cache.
+Closest cached query: How often should employees change their passwords?
+Similarity: 0.572
+Semantic Cache HIT
+
+Cached Answer: Employees should change their passwords every 90 days.
+
+(advanced-python-learning) C:\Users\hp\Documents\Austria\Advanced_python_learning>
+"""
+
+"""
+Item	Result	Meaning
+Embedding dimensions	384	Each question is represented by 384 numbers
+Original vs paraphrased question	0.572	Similar enough to cross our 0.55 threshold
+Original vs annual leave question	0.3462	Less semantically similar
+Cache result	HIT	Cached answer returned without calling an LLM
+
+One important observation about your code: every time you run the script, it inserts the original question again. This will create duplicate cache entries over repeated runs. We'll fix that later.
+
+"""
+
+r"""
+Project 43 — Step 7: Prevent duplicate cache entries
+Currently, every execution inserts the original question again. Over time, your SQLite database will accumulate duplicate records.
+
+Let's modify store_response() so that:
+- If the query already exists, update its embedding and answer.
+- Otherwise, insert a new record.
+Replace your existing store_response() function with this:
+"""
+
+r"""
+Why this matters: Running the same script repeatedly will now update the existing entry instead of inserting another copy.
+"""
+
+r"""
+Output-
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Embedding shape: (1, 384)
+
+Question 1 vs Question 2: 0.572
+Question 1 vs Question 3: 0.3462
+Existing cache entry updated.
+Closest cached query: How often should employees change their passwords?
+Similarity: 0.3462
+Semantic Cache MISS
+
+No suitable cached answer found.
+
+(advanced-python-learning) C:\Users\hp\Documents\Austria\Advanced_python_learning>
+
+"""
+
+r"""
+Your duplicate-prevention logic is working.
+What your output confirms
+1. Existing cache entry updated — SQLite found the original query and updated that record instead of inserting another one.
+2. Similarity = 0.3462 — the annual-leave question is not sufficiently similar to the password question.
+3. Semantic Cache MISS — the system correctly refused to return the password answer.
+The Hugging Face warning is harmless.
+"""
+"""
+Understand an important limitation
+Your current semantic cache uses only the similarity score to decide whether to reuse an answer.
+
+Consider this:
+- Cached question: "How often should employees change their passwords?"
+- New question: "Can employees change their passwords every 30 days?"
+These questions are semantically similar, but their intent and expected answers may differ.
+
+A semantic cache can therefore return an incorrect answer even when similarity is high.
+
+Before we improve it, one question:
+
+Why do you think semantic caching can be risky in a company policy RAG system?
+"""
+r"""
+
+There are actually two related problems:
+1. Semantic similarity risk: Two questions may have similar wording but require different answers.
+2. Stale cache risk: Suppose the company changes its password policy from 90 days to 60 days. Your cache may still return the old 90-day answer.
+For a production RAG system, semantic caching should ideally consider:
+- Similarity threshold.
+- Document or policy version.
+- User permissions and access controls.
+- Cache expiry or invalidation when source documents change.
+Project 43 — Step 9: One final improvement
+Let's add a simple cache expiry mechanism using a timestamp.
+
+This will teach you how to prevent old cached answers from remaining valid indefinitely.
+
+We'll add a created_at column to the SQLite table and later reject expired entries.
+
+Before proceeding: Are you comfortable with the reason for cache expiry, or would you like a practical example first?
+"""
+
+r"""
+No problem. Let's understand cache expiry with a practical example before writing any code.
+1. What is cache expiry?
+Imagine your company has this password policy:
+January 1 — Original policy
+
+Question: How often should employees change their passwords?
+
+Answer: Every 90 days.
+Cached
+March 1 — Policy updated
+
+The company changes the password policy to every 60 days.
+New policy
+March 5 — Employee asks the same question
+
+Your semantic cache finds the old question and returns:
+
+"Employees should change their passwords every 90 days."
+Incorrect — stale answer
+The problem is that the cache doesn't automatically know the company has changed its policy.
+2. How does cache expiry help?
+We assign a lifetime to every cached answer.
+
+For example, suppose we set the cache expiry to 7 days.
+Day	Behaviour
+Day 1	Answer is generated and cached
+Day 3	Similar question arrives; cached answer is reused
+Day 7	Cached answer reaches its expiry
+Day 8	Cache rejects the expired answer and generates a fresh one
+This is called TTL — Time To Live.
+
+The basic logic is:
+New question arrives
+
+Find similar cached question
+
+Is the cached answer still within its TTL?
+YES
+
+Return cached answer
+NO
+
+Treat as cache miss; generate fresh answer
+3. Is TTL enough for a RAG system?
+Not always.
+
+Suppose a policy changes today, but the cache has a 7-day TTL. The old answer could still be returned for the next 7 days.
+
+A better production approach is to invalidate affected cache entries immediately when the underlying document changes. TTL is an additional safety mechanism.
+
+Remember these distinctions:
+- Semantic similarity checks whether two questions are related.
+- TTL checks whether a cached answer is too old.
+- Cache invalidation removes entries when their underlying information changes.
+Quick understanding check
+Suppose the cache has a TTL of 7 days. An answer was cached 10 days ago, and a very similar question arrives now.
+
+What should the system do?
+A. Return the cached answer because similarity is high.
+B. Reject the expired entry and generate a fresh answer.
+C. Increase the similarity threshold.
+Submit
+"""
+
+r"""
+The cached answer is 10 days old, while its TTL is only 7 days. Therefore, the cache entry has expired.
+
+The system should:
+1. Reject the expired cached answer.
+2. Treat the request as a cache miss.
+3. Retrieve fresh information from the RAG knowledge base.
+4. Generate a new answer using the LLM.
+5. Store the new answer with a fresh timestamp.
+One important distinction: expiry does not necessarily mean the answer is incorrect. It means we no longer trust it enough to reuse without checking.
+Project 43 — Step 10: Add timestamps to SQLite
+Let's implement TTL now.
+
+First, we need to modify the SQLite table to store when each answer was cached.
+
+In initialize_cache(), replace your existing table definition with:
+"""
+
+r"""
+created_at will store the timestamp when the cache entry is created.
+
+We'll use Python's time.time() to generate this timestamp.
+
+Important: SQLite's CREATE TABLE IF NOT EXISTS does not modify an existing table. Since you already created semantic_cache.db, this change alone will not add the new column.
+
+So, before running anything, add this import at the top:
+
+created_at will store the timestamp when the cache entry is created.
+
+We'll use Python's time.time() to generate this timestamp.
+
+Important: SQLite's CREATE TABLE IF NOT EXISTS does not modify an existing table. Since you already created semantic_cache.db, this change alone will not add the new column.
+
+So, before running anything, add this import at the top:
+import time
+Then tell me when done. I'll guide you through safely adding the column to your existing database without losing your cached entries.
+
+"""
+
+r"""
+Good. Now we need to update your existing SQLite database because CREATE TABLE IF NOT EXISTS will not add a new column to a table that already exists.
+Step 11 — Add created_at to the existing table
+Inside initialize_cache(), immediately after the existing CREATE TABLE statement, add:
+"""
+
+r"""
+Your initialize_cache() should now:
+1. Create the table if it doesn't exist.
+2. Check whether created_at exists.
+3. Add it only if necessary.
+Do not delete your database file. We want to preserve the existing cached entries.
+
+Make this change and tell me when done.
+"""
+
+r"""
+Now let's update store_response() so that every new or updated cache entry records its creation time.
+Step 12 — Store the timestamp
+Replace your existing store_response() function with this version:
+
+"""
+
+r"""
+What's new?
+created_at = time.time()
+
+
+
+This records the current Unix timestamp (seconds since January 1, 1970).
+
+We store it in SQLite along with the answer.
+
+Your task: Replace the function and tell me when done. Next, we'll make find_similar_response() reject expired entries using a 7-day TTL.
+
+"""
+"""
+Now we'll implement the actual TTL check.
+Project 43 — Step 13: Reject expired cache entries
+We'll set the TTL to 7 days.
+
+In your existing find_similar_response() function, make the following changes.
+
+1. Add this constant near the top of your file, after DB_PATH:
+"""
+
+"""
+Understand the important logic
+current_time - row[3] <= CACHE_TTL_SECONDS
+
+
+
+- current_time = current timestamp.
+- row[3] = timestamp when the answer was cached.
+- Their difference = age of the cached entry.
+- If age is within seven days, the entry is valid.
+Notice that we filter expired entries before calculating semantic similarity.
+
+One detail: this code ignores expired entries but doesn't physically delete them from SQLite. We can add cleanup later.
+
+Your task: Update the constant and function. Don't run the script yet. Tell me when done, and we'll test both valid and expired cache entries.
+"""
+
+r"""
+
+Now let's test whether the TTL mechanism works.
+Step 14 — Test a valid cache entry
+First, in main(), change the test query back to the paraphrased password question:
+new_query = "What is the password rotation frequency?"
+
+
+
+Keep the original query and answer unchanged.
+
+Run:
+uv run python 04_python_engineering/43_semantic_caching.py
+
+
+Expected result
+- Existing cache entry updated with the current timestamp.
+- Similarity approximately 0.572.
+- Semantic Cache HIT.
+- Cached answer returned.
+Note: Older database entries with a NULL timestamp will be ignored. Our store_response() call updates the original entry with a fresh timestamp before lookup.
+
+Run it and share the output. Next, we'll deliberately expire an entry to test the TTL mechanism.
+"""
+
+r"""
+Embedding shape: (1, 384)
+
+Question 1 vs Question 2: 0.572
+Question 1 vs Question 3: 0.3462
+created_at column already exists.
+Existing cache entry updated.
+Closest cached query: How often should employees change their passwords?
+Similarity: 0.572
+Semantic Cache HIT
+
+Cached Answer: Employees should change their passwords every 90 days.
+
+(advanced-python-learning) C:\Users\hp\Documents\Austria\Advanced_python_learning>
+
+"""
+
+"""
+Excellent! Valid cache — HIT
+
+
+Your TTL implementation is working for a non-expired entry.
+
+The output confirms:
+- created_at column exists.
+- Existing cache entry was updated with a fresh timestamp.
+- Similarity is 0.572, above the threshold of 0.55.
+- The cached answer was returned successfully.
+Step 15 — Test an expired cache entry
+Now let's deliberately make the cached entry older than seven days.
+
+In main(), immediately after store_response() and before find_similar_response(), temporarily add:
+"""
+r"""
+
+(advanced-python-learning) C:\Users\hp\Documents\Austria\Advanced_python_learning>uv run python 04_python_engineering/43_semantic_caching.py
+Loading weights: 100%|█████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 103/103 [00:00<00:00, 1599.54it/s]
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Embedding shape: (1, 384)
+
+Question 1 vs Question 2: 0.572
+Question 1 vs Question 3: 0.3462
+created_at column already exists.
+Existing cache entry updated.
+Test: Cache entry artificially aged by 10 days.
+Test: Cache entry artificially aged by 10 days.
+All cache entries have expired.
+
+No suitable cached answer found.
+
+(advanced-python-learning) C:\Users\hp\Documents\Austria\Advanced_python_learning>
+"""
+
+r"""
+Excellent! Your TTL test passed. The semantic cache correctly rejected an expired entry even though the query was semantically similar.
+TTL validation successful
+Understanding the output
+Existing cache entry updated.
+Test: Cache entry artificially aged by 10 days.
+All cache entries have expired.
+No suitable cached answer found.
+This confirms that:
+1. The cache entry was initially updated.
+2. We artificially moved its timestamp back by 10 days.
+3. The TTL check identified that it exceeded the 7-day limit.
+4. The system rejected the cached answer.
+One small cleanup
+Your output prints this twice:
+Test: Cache entry artificially aged by 10 days.
+You probably have the print statement in two places. Remove one.
+
+Also, remove the temporary SQL block that artificially ages the entry. It was only for testing.
+Project 43 — Where we stand
+You've now implemented:
+Feature	Status
+Generate 384-dimensional embeddings	Done
+Calculate cosine similarity	Done
+Store embeddings in SQLite	Done
+Retrieve semantically similar answers	Done
+Similarity threshold	Done
+Prevent duplicate query entries	Done
+Cache expiry using TTL	Done
+Next: Integrate semantic caching with RAG
+This is the important part.
+
+Currently, Project 43 works independently. We'll connect it to your Project 37 RAG pipeline.
+
+The intended flow will be:
+User query
+
+Generate query embedding
+
+Check semantic cache
+Cache HIT
+
+Return cached answer
+Cache MISS
+
+Run RAG retrieval and LLM generation
+Store fresh answer in cache
+
+Only after successful generation
+One important production consideration: cache reuse must also account for changes to source documents and user permissions. TTL alone cannot guarantee that an answer remains valid.
+
+Next step: We'll integrate this into Project 37 without disturbing your existing RAG implementation.
+"""
+
+r"""
+ok. also after cache expiry it is doing what? and what about changes to source documents?
+Good questions. These are two important aspects of building a reliable RAG system. Let's distinguish what your current implementation does from what we need to add.
+
+1. What happens after cache expiry?
+In our current Project 43 implementation, when a cached answer expires:
+
+find_similar_response() filters out the expired entry.
+
+It returns None.
+
+Your main() prints No suitable cached answer found.
+
+Nothing else happens currently. We haven't connected the cache to the RAG pipeline yet.
+
+Once integrated, the flow will be:
+
+User asks a question
+
+Semantic cache lookup
+
+Expired entry / Cache MISS
+RAG retrieves relevant document chunks
+
+LLM generates a fresh answer
+
+Store new answer with current timestamp
+
+Return fresh answer
+So the expired answer is not returned. The RAG pipeline takes over and generates a fresh answer.
+
+2. What happens when source documents change?
+This is a more serious issue.
+
+Imagine this scenario:
+
+January 1 — Original document
+
+Password policy: Change passwords every 90 days.
+
+Answer cached: 90 days
+January 3 — Document updated
+
+New password policy: Change passwords every 60 days.
+
+Source document changed
+January 4 — User asks the same question
+
+Semantic cache finds the old answer.
+
+Potentially incorrect: 90 days
+Even though the source document has changed, your current cache has no knowledge of that change.
+
+Waiting for the seven-day TTL is not a good enough solution for important company policies.
+
+3. How should we solve this?
+There are three approaches worth understanding.
+
+Approach
+
+How it works
+
+Suitability
+
+TTL
+
+Expire answers after a fixed duration
+
+Additional safety
+
+Cache invalidation
+
+Clear affected cached answers when documents change
+
+Very useful
+
+Document versioning
+
+Associate cached answers with the version of the source knowledge base
+
+Strong production approach
+
+My recommendation for our RAG project
+Use a combination of:
+
+A. Document versioning
+
+Maintain a version identifier for your knowledge base.
+
+For example:
+
+Original knowledge base: v1
+
+Updated knowledge base: v2
+
+Store that version alongside every cached answer.
+
+When a user asks a question, only reuse a cache entry if its knowledge-base version matches the current version.
+
+B. Cache invalidation
+
+When documents are updated, re-ingested or deleted, invalidate the affected cache entries.
+
+For a small project, we can initially clear the entire semantic cache whenever the knowledge base changes. Later, we can implement document-specific invalidation.
+
+C. TTL
+
+Keep the seven-day TTL as an additional safeguard.
+
+4. One important distinction
+These mechanisms solve different problems:
+
+Mechanism
+
+Protects against
+
+Similarity threshold
+
+Reusing an answer for a different question
+
+TTL
+
+Reusing an old cached answer
+
+Document versioning
+
+Reusing an answer based on an outdated knowledge base
+
+Cache invalidation
+
+Continuing to reuse affected answers after source changes
+
+Also, remember that cache invalidation must respect user permissions. An answer generated for one user's access rights must not be reused for another user who has different access.
+
+5. What we'll implement next
+I suggest this sequence:
+
+Finish the semantic cache as a standalone module.
+
+Integrate it with Project 37.
+
+Add knowledge-base versioning.
+
+Implement cache invalidation when source documents change.
+
+Test that an expired or outdated cache entry triggers fresh RAG retrieval and generation.
+
+This will give you a much more realistic understanding of semantic caching in production RAG systems.
+
+
+"""
+
+r"""
+Great. We'll follow that sequence, one step at a time.
+
+First, let's finish and clean up Project 43. Then we'll integrate semantic caching into Project 37, followed by document versioning and cache invalidation.
+
+For now, remove the temporary code that artificially ages the cache entry. Keep the TTL implementation itself.
+
+Once that's done, we'll proceed with the integration.
+"""
+
+r"""
+Great. Project 43 is ready for integration.
+Project 44 — Integrating semantic caching with RAG
+We'll use your existing Project 37 — 37_langchain_rag_pipeline.py rather than duplicate the RAG implementation.
+
+First, let's inspect its current structure so we integrate caching without disturbing your working code.
+
+Step 1 — Open this file:
+04_python_engineering/37_langchain_rag_pipeline.py
+Please share the following functions from it:
+- run_rag_query()
+- initialize_vector_store()
+- generate_answer()
+We'll use these to decide exactly where the cache lookup and storage should happen.
+
+We'll make the integration one change at a time and avoid unnecessary Groq API calls.
+"""
+
+r"""
+Thanks. Your Project 37 structure is clear. We can integrate semantic caching without changing generate_answer() or initialize_vector_store().
+
+The best place to integrate it is inside run_rag_query():
+- Check the semantic cache first.
+- If there's a valid cache hit, return the cached answer without retrieval or Groq.
+- If there's a cache miss, execute your existing RAG pipeline.
+- Store the newly generated answer in the semantic cache.
+Before modifying Project 37, let's make Project 43 reusable.
+Project 44 — Step 1: Prepare the semantic cache module
+Open:
+
+04_python_engineering/43_semantic_caching.py
+
+We need to prevent its experimental code and main() from executing when another Python file imports it.
+
+At the bottom, you currently have:
+if __name__ == "__main__":    main()
+That's already correct. Keep it.
+
+Now, add this reusable function at the bottom, above that if __name__ block:
+def get_query_embedding(query):    
+    return model.encode(query)
+This lets Project 37 generate query embeddings using the same model.
+
+One important detail: Your semantic cache currently stores answers based on query similarity alone. We'll add knowledge-base version checking before relying on cache hits in the integrated pipeline.
+
+For now, just add get_query_embedding() and tell me when done.
 """

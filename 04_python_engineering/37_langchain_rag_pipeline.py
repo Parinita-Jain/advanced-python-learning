@@ -2064,3 +2064,38 @@ This will let us compare changes to chunk size, top-k and distance threshold wit
 We'll start by automating retrieval evaluation, without making any additional Groq API calls.
 
 """
+
+r"""
+***************************************************************************************************************
+Connecting with semantic casching
+***************************************************************************************************************
+
+Thanks. Your Project 37 structure is clear. We can integrate semantic caching without changing generate_answer() or initialize_vector_store().
+
+The best place to integrate it is inside run_rag_query():
+- Check the semantic cache first.
+- If there's a valid cache hit, return the cached answer without retrieval or Groq.
+- If there's a cache miss, execute your existing RAG pipeline.
+- Store the newly generated answer in the semantic cache.
+Before modifying Project 37, let's make Project 43 reusable.
+Project 44 — Step 1: Prepare the semantic cache module
+Open:
+
+04_python_engineering/43_semantic_caching.py
+
+We need to prevent its experimental code and main() from executing when another Python file imports it.
+
+At the bottom, you currently have:
+
+if __name__ == "__main__":
+    main()
+
+That's already correct. Keep it.
+
+Now, add this reusable function at the bottom, above that if __name__ block:
+
+
+def get_query_embedding(query):
+    return model.encode(query)
+
+"""
